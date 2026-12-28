@@ -47,6 +47,14 @@ async function reach(path, options) {
   return served(await fetch(api + path, options));
 }
 setInterval(() => { if (backup) hello().catch(() => {}); }, 30000);
+// Thẻ trình duyệt mở từ trước khi app cập nhật vẫn chạy mã cũ: quay lại thẻ thì kiểm tra
+document.addEventListener("visibilitychange", async () => {
+  if (document.hidden) return;
+  const old = version, setup = !$("setup").hidden;
+  try { await hello(); } catch { return; }
+  if (old && version !== old && !backup) { if (!me) return location.reload(); say(`App đã lên bản ${version}. Lưu việc đang làm rồi bấm F5 để dùng bản mới.`, true); }
+  if (setup && !needAdmin) show("login");
+});
 
 async function call(path, options = {}) {
   const r = await reach(path, { ...options, headers: { ...options.headers, authorization: "Bearer " + token } });
@@ -492,7 +500,9 @@ upload($("file"), () => "/projects");
 upload($("refile"), () => `/projects/${project.id}/upload`);
 $("login").onsubmit = (e) => { e.preventDefault(); busy(e.submitter, "Đang đăng nhập…", async () => { const t = await post("/login", { ten: $("user").value, mat_khau: $("pass").value }); $("login").reset(); await enter(t); }); };
 $("setup").onsubmit = (e) => { e.preventDefault(); busy(e.submitter, "Đang tạo tài khoản…", async () => {
-  const t = await post("/setup", { ma: $("scode").value, ten: $("sname").value, mat_khau: same("spass", "spass2") });
+  const body = { ma: $("scode").value, ten: $("sname").value, mat_khau: same("spass", "spass2") };
+  let t;
+  try { t = await post("/setup", body); } catch (e) { await hello(); if (!needAdmin) signOut(); throw e; }
   needAdmin = false; $("setup").reset(); await enter(t); say("Đã tạo tài khoản quản trị."); }); };
 $("password").onsubmit = (e) => { e.preventDefault(); busy(e.submitter, "Đang đổi mật khẩu…", async () => {
   const t = await post("/me/password", { cu: $("pold").value, moi: same("pnew", "pnew2") });
