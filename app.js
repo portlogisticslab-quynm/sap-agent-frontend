@@ -155,8 +155,20 @@ async function home() {
   show("home");
   $("list").replaceChildren(rows.length ? table(["Tên", "Phiên bản", ...(admin && needToken ? ["Người tạo"] : []), "Ngày tạo", ""], rows.map((p) => [me && p.mau ? el("span", {}, p.ten, " ", el("span", { className: "badge" }, "Hồ sơ mẫu")) : p.ten, p.phien_ban, ...(admin && needToken ? [p.nguoi_tao || "Quản trị"] : []), new Date(p.luc).toLocaleString("vi-VN"),
     el("div", { className: "row" }, el("button", { className: "quiet", onclick: (e) => busy(e.target, "Đang mở…", () => load(p.id)) }, "Mở"),
-      ...(admin && needToken && !backup ? [el("button", { className: "quiet", onclick: (e) => busy(e.target, "Đang lưu…", async () => { await post(`/projects/${p.id}/sample`, { mau: !p.mau }); await home(); }) }, p.mau ? "Bỏ hồ sơ mẫu" : "Đặt làm hồ sơ mẫu")] : []))]))
+      ...(admin && needToken && !backup ? [el("button", { className: "quiet", onclick: (e) => busy(e.target, "Đang lưu…", async () => { await post(`/projects/${p.id}/sample`, { mau: !p.mau }); await home(); }) }, p.mau ? "Bỏ hồ sơ mẫu" : "Đặt làm hồ sơ mẫu")] : []), ...(p.xoa ? [remover(p)] : []))]))
     : el("p", {}, mayCreate() ? "Chưa có hồ sơ nào. Nạp file Excel để bắt đầu." : "Chưa có hồ sơ mẫu nào. Liên hệ người quản trị."));
+}
+// Xóa không lấy lại được nên phải bấm hai lần; không bấm tiếp thì nút tự trở về
+function remover(p) {
+  const b = el("button", { className: "quiet", "aria-label": `Xóa hồ sơ ${p.ten}` }, "Xóa");
+  let wait = 0;
+  const rest = () => { clearTimeout(wait); wait = 0; b.textContent = "Xóa"; b.classList.remove("danger"); };
+  b.onclick = () => {
+    if (!wait) { b.textContent = "Bấm lần nữa để xóa hẳn"; b.classList.add("danger"); wait = setTimeout(rest, 6000); return say(`Xóa "${p.ten}" sẽ mất mọi phiên bản và kết quả, không lấy lại được.${p.mau ? " Đây là hồ sơ mẫu, khách cũng sẽ không thấy nữa." : ""}`, true); }
+    rest();
+    busy(b, "Đang xóa…", async () => { await post(`/projects/${p.id}/delete`); await home(); say(`Đã xóa hồ sơ "${p.ten}".`); });
+  };
+  return b;
 }
 function open(p) { project = p; changed.clear(); show("project"); draw(); }
 const compute = async () => open(await json(`/projects/${project.id}/run`, { method: "POST" }));
@@ -360,25 +372,50 @@ const VIEW = {
     const c = svg("svg", { viewBox: `0 0 ${W} ${H}`, class: "chart", role: "img", "aria-label": "Biểu đồ P–M của lõi đầu cọc" }, svg("line", { x1: 60, x2: 60, y1: 20, y2: H - 30, class: "axis" }), svg("line", { x1: 60, x2: W - 20, y1: Y(0), y2: Y(0), class: "axis" }),
       svg("polyline", { points: pts.map((p) => X(p[1]) + "," + Y(p[0])).join(" "), class: "curve" }), ...g.loi.kiem_tra.map((x) => svg("circle", { cx: X(x.M), cy: Y(x.N), r: 4, class: "pt" })));
     for (const [x, y, t] of [[4, 24, fmt(Math.round(hi))], [4, Y(0) + 4, "0 kN"], [4, H - 32, fmt(Math.round(lo))], [W - 130, H - 8, `M đến ${fmt(Math.round(mx))} kNm`]]) { const l = svg("text", { x, y }); l.textContent = t; c.append(l); }
-    return [el("h3", {}, "Chiều dài tính toán"), table(["Hàng", "T (m)", "zf (m)", "Lu (m)", "Giới hạn ngang (mm)"], pick(run.results.S3.hang, "hang", "T", "zf", "Lu", "gioi_han_ngang")),
+    return [el("h3", {}, "Chiều dài tính toán"), ...(run.results.S3.lien_ket === "Liên kết đàn hồi" ? [el("p", {}, "Mô hình đang dùng liên kết đàn hồi. Bảng này chỉ dùng để tính giới hạn chuyển vị ngang.")] : []), table(["Hàng", "T (m)", "zf (m)", "Lu (m)", "Giới hạn ngang (mm)"], pick(run.results.S3.hang, "hang", "T", "zf", "Lu", "gioi_han_ngang")),
       el("h3", {}, "Theo vật liệu"), table(["Hàng", "Nhóm", "N (kN)", "Cho phép", "K nén", "M (kNm)", "Cho phép", "K uốn"], pick(g.vat_lieu, "hang", "nhom", "N", "N_cho_phep", "K_nen", "M", "M_cho_phep", "K_uon")),
       el("h3", {}, "Theo đất nền"), table(["Hố khoan", "Nhóm", "Mũi (mCD)", "Lớp", "N nén", "R nén", "K nén", "N nhổ", "R nhổ", "K nhổ"], pick(g.dat_nen, "ho_khoan", "nhom", "mui", "lop_mui", "N_nen", "R_nen", "K_nen", "N_nho", "R_nho", "K_nho")),
       el("h3", {}, `Lõi đầu cọc ${g.loi.bieu_do.thep}`), el("p", {}, "Chấm đỏ là N và M trị bao, không xảy ra cùng lúc, nên điểm nằm ngoài đường cong chưa có nghĩa là không đạt. Cần cặp N–M từ SAP2000."), c];
   },
   sap(g, run) {
     const s7 = run.results.S7 || {}, real = !!s7.nguon && s7.nguon !== "Hồ sơ";
-    const names = ["Tính bằng OpenSees", "Chạy trên máy SAP2000", "Làm bằng tay", "Mô hình", ...(real ? ["Kiểm cân bằng"] : [])];
+    const names = ["Tính bằng OpenSees", "Chạy trên máy SAP2000", "Làm bằng tay", "Mô hình", "Liên kết chân cọc", ...(real ? ["Kiểm cân bằng"] : [])];
     const status = el("p", {}, "Nội lực đang dùng: ", state(run.log.S7.trang_thai), " " + run.log.S7.ghi_chu);
-    if (!mayEdit()) return [status, ...(real ? [] : [el("p", { className: "soft" }, "Hồ sơ này chỉ xem nên không chạy mô hình được. Đăng nhập và tạo hồ sơ của mình để tính bằng OpenSees hoặc chạy trên máy SAP2000 của anh/chị. Chưa có kết quả mô hình thì cốt thép và cọc tính theo nội lực ở sheet 15 của file Excel.")]), ...about(g)];
+    if (!mayEdit()) return [status, ...(real ? [] : [el("p", { className: "soft" }, "Hồ sơ này chỉ xem nên không chạy mô hình được. Đăng nhập và tạo hồ sơ của mình để tính bằng OpenSees hoặc chạy trên máy SAP2000 của anh/chị. Chưa có kết quả mô hình thì cốt thép và cọc tính theo nội lực ở sheet 15 của file Excel.")]), pages("view", ["Mô hình", "Liên kết chân cọc"], (i) => i ? bases(run) : about(g))];
     const top = [status,
       ...(project.so_lieu.sap ? [clearSap()] : [])];
-    return [...top, pages("sap", names, (i) => [openSees, () => remote(), byHand, () => about(g), () => [table(["Trường hợp", "Phương", "Tổng tải (kN)", "Phản lực (kN)"], pick(s7.balance, "truong_hop", "phuong", "tai", "phan_luc")), ...s7.notes.map((x) => el("p", {}, x))]][i]())];
+    return [...top, pages("sap", names, (i) => [openSees, () => remote(), byHand, () => about(g), () => bases(run), () => [table(["Trường hợp", "Phương", "Tổng tải (kN)", "Phản lực (kN)"], pick(s7.balance, "truong_hop", "phuong", "tai", "phan_luc")), ...s7.notes.map((x) => el("p", {}, x))]][i]())];
   },
   step: (log) => [table(["Bước", "Tên", "Trạng thái", "Ghi chú"], Object.entries(log).map(([k, x]) => [k, x.ten, state(x.trang_thai), (x.dung_lai ? "Dùng lại kết quả cũ, đầu vào không đổi. " : "") + (x.ghi_chu || "")]))],
 };
 
 // ---- Mô hình: OpenSees trên máy chủ, hoặc SAP2000 trên máy của người dùng
 const FROM = { "Hồ sơ": "Nội lực lấy từ sheet 15 của file số liệu, vì chưa có kết quả SAP2000 hoặc OpenSees.", SAP2000: "Nội lực lấy từ kết quả SAP2000.", OpenSees: "Nội lực lấy từ kết quả OpenSees, tính sơ bộ, chưa đối chiếu với SAP2000." };
+// Hai cách mô tả chân cọc: đang dùng cách nào, chênh nhau bao nhiêu, lò xo đất lấy ra sao
+function bases(run) {
+  const { lien_ket: now, lo_xo: soil } = run.results.S3, got = (run.results.S7 || {}).so_sanh, pick2 = choose("coc_lk", now);
+  const whole = (x) => Math.round(x);
+  const diff = (a, b) => { const p = a > 0.05 ? Math.round((b / a - 1) * 100) : NaN; return isNaN(p) ? "" : `${p > 0 ? "+" : p < 0 ? "−" : ""}${Math.abs(p)}%`; };
+  pick2.onchange = () => busy(pick2, "Đang tính lại…", async () => { await setValues({ coc_lk: pick2.value }); await compute(); say(project.so_lieu.sap ? "Đã đổi liên kết chân cọc. Kết quả mô hình cũ không còn đúng, hãy chạy lại mô hình." : "Đã đổi liên kết chân cọc và dựng lại mô hình."); });
+  const how = [el("p", {}, "Cách đang dùng: ", mayEdit() ? pick2 : now),
+    el("ul", {}, el("li", {}, "Điểm ngàm giả định: chân cọc ngàm cứng ở độ sâu 1,8T dưới mặt đất."), el("li", {}, "Liên kết đàn hồi: cọc dựng tới mũi, trên lò xo ngang và lò xo đứng tính từ các lớp đất. Lò xo tuyến tính, chưa phải đường cong p-y."))];
+  const compare = got ? [el("p", {}, "Cả hai mô hình giải bằng OpenSees, cùng tải trọng. Lực cọc là trị lớn nhất của từng hàng."),
+    table(["Chuyển vị (mm), tổ hợp SLS", "Điểm ngàm", "Đàn hồi", "Chênh"], got.chuyen_vi.map((x) => [x.ten, x.ngam, x.dan_hoi, diff(x.ngam, x.dan_hoi)])),
+    table(["Hàng", "Nhóm", "Nén, ngàm (kN)", "Nén, đàn hồi", "Chênh", "Nhổ, ngàm (kN)", "Nhổ, đàn hồi", "Chênh"],
+      got.coc.map((x) => [x.hang, x.nhom, whole(x.N_ngam), whole(x.N_dan_hoi), diff(x.N_ngam, x.N_dan_hoi), whole(x.nho_ngam), whole(x.nho_dan_hoi), diff(x.nho_ngam, x.nho_dan_hoi)])),
+    table(["Hàng", "Nhóm", "Mô men, ngàm (kNm)", "Mô men, đàn hồi", "Chênh"], got.coc.map((x) => [x.hang, x.nhom, whole(x.M_ngam), whole(x.M_dan_hoi), diff(x.M_ngam, x.M_dan_hoi)]))]
+    : [el("p", {}, mayEdit() ? "Chưa có bảng so sánh cho số liệu này. Vào trang Tính bằng OpenSees, bấm Tính và so sánh hai cách liên kết." : "Hồ sơ này chưa có bảng so sánh.")];
+  const springs = soil.loi ? [el("p", { className: "s-bad" }, soil.loi)] : [
+    el("p", {}, `Địa tầng lấy theo hố khoan ${soil.ho_khoan}${soil.tu_chon ? ", là hố có đất gần mặt yếu nhất do app tự chọn" : ""}, dùng chung cho mọi cọc. Mũi cọc ở ${fmt(soil.mui)} mCD.`),
+    el("h4", {}, `Các lớp tại hàng cọc ${soil.lop_hang}`),
+    table(["Lớp", "Loại", "Từ (mCD)", "Đến (mCD)", "Ngang nhỏ nhất (kN/m²)", "Ngang lớn nhất", "Thân nhỏ nhất (kN/m²)", "Thân lớn nhất"], pick(soil.lop, "lop", "loai", "tu", "den", "ngang_min", "ngang_max", "than_min", "than_max")),
+    el("h4", {}, "Tổng độ cứng của một cọc"),
+    table(["Hàng", "Mặt đất (mCD)", "Ngập đất (m)", "Ngang (kN/m)", "Thân, đứng (kN/m)", "Mũi, đứng (kN/m)"], pick(soil.hang, "hang", "mat_dat", "ngap_dat", "tong_ngang", "tong_than", "mui")),
+    ...soil.ghi_chu.map((x) => el("p", { className: "soft" }, x)),
+    el("p", { className: "soft" }, "Lò xo ngang theo Davisson (1970), Highway Research Record 333. Lò xo đứng theo đường t-z và Q-z của API RP 2GEO, lấy ở mức huy động 50% sức kháng. Các hệ số là giá trị thường dùng, sửa ở thẻ Số liệu, trang Bố trí cọc.")];
+  return [...how, el("h3", {}, "So sánh hai cách"), ...compare, el("h3", {}, "Lò xo đất"), ...springs];
+}
+
 function clearSap() {
   const b = el("button", { className: "quiet", onclick: () => busy(b, "Đang bỏ kết quả…", async () => { await json(`/projects/${project.id}/sap/clear`, { method: "POST", body: new FormData() }); await compute(); }) }, `Bỏ kết quả ${project.so_lieu.sap.solver || "SAP2000"}`);
   return el("p", {}, b);
@@ -421,12 +458,12 @@ function remote(here = false) {
     const live = j && ["Đang chờ", "Đang chạy"].includes(j.trang_thai), online = ms.filter((m) => m.truc_tuyen);
     if (box.dataset.live && j && j.trang_thai === "Xong") {
       delete box.dataset.live;
-      return busy(null, `Đã có kết quả ${j.bo_giai}, đang mở…`, async () => { tab = "sum"; await load(pid); if (!project.lan_chay) await compute(); say(`Đã cập nhật hồ sơ bằng kết quả ${j.bo_giai}.`); });
+      return busy(null, `Đã có kết quả ${j.bo_giai}, đang mở…`, async () => { await load(pid); if (!project.lan_chay) await compute(); if ((project.lan_chay.results.S7 || {}).so_sanh) { tab = "sap"; page.sap = 4; } else tab = "sum"; draw(); say(`Đã cập nhật hồ sơ bằng kết quả ${j.bo_giai}.`); });
     }
     if (live) box.dataset.live = "1"; else delete box.dataset.live;
     const send = (path, text) => (e) => busy(e.target, text, async () => { await post(path); await refresh(); });
     const stop = el("button", { className: "quiet", onclick: send(url + "/cancel", "Đang hủy…") }, "Hủy lần chạy này");
-    box.replaceChildren(...(here ? [el("div", { className: "row" }, live ? stop : el("button", { onclick: send(`/projects/${pid}/opensees`, "Đang gửi…") }, "Tính bằng OpenSees"), el("span", { className: "soft" }, "Thường mất dưới 1 phút với bến nhỏ, vài phút với bến lớn. Có thể đóng trang, kết quả vẫn được lưu."))] : [
+    box.replaceChildren(...(here ? [el("div", { className: "row" }, live ? stop : el("button", { onclick: send(`/projects/${pid}/opensees`, "Đang gửi…") }, "Tính bằng OpenSees"), ...(live ? [] : [el("button", { className: "quiet", onclick: send(`/projects/${pid}/opensees?so_sanh=true`, "Đang gửi…") }, "Tính và so sánh hai cách liên kết")]), el("span", { className: "soft" }, "Thường mất dưới 1 phút với bến nhỏ, vài phút với bến lớn. Liên kết đàn hồi lâu hơn vài lần. Có thể đóng trang, kết quả vẫn được lưu."))] : [
       el("p", {}, online.length ? `Máy của anh/chị đang trực tuyến: ${online.map((m) => m.ten).join(", ")}.` : ms.length ? "Máy của anh/chị chưa trực tuyến. Mở chay.bat trên máy SAP2000; việc gửi đi sẽ chờ đến khi máy đó nối lại." : "Anh/chị chưa nối máy SAP2000 nào. Bấm Máy và hướng dẫn kết nối để thêm máy của mình."),
       el("div", { className: "row" }, live ? stop : el("button", { disabled: !ms.length, onclick: send(url, "Đang gửi…") }, "Gửi sang máy SAP2000 của tôi"),
         el("button", { className: "quiet", onclick: openMachines }, "Máy và hướng dẫn kết nối"))]),

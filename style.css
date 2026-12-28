@@ -8,6 +8,7 @@ h2 { font-size: 1.15rem; margin: 0 0 8px; }
 h3 { font-size: 1rem; margin: 24px 0 8px; }
 main { max-width: 1240px; margin: 0 auto; padding: 24px; }
 footer { padding: 16px 24px; text-align: center; color: var(--soft); font-size: .9rem; }
+footer p { margin: 4px auto; }
 p { margin: 0 0 12px; max-width: 75ch; }
 .card, #view { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 20px; margin-bottom: 16px; }
 .narrow { max-width: 420px; margin: 48px auto; display: grid; gap: 12px; }
@@ -17,6 +18,7 @@ p { margin: 0 0 12px; max-width: 75ch; }
 .grow { flex: 1 1 280px; }
 button, .button { font: inherit; padding: 8px 16px; border: 1px solid var(--main); border-radius: 6px; background: var(--main); color: #fff; cursor: pointer; }
 .quiet { background: #fff; color: var(--main); }
+.danger { color: var(--bad); border-color: var(--bad); }
 button:disabled { opacity: .55; cursor: default; }
 button:focus-visible, input:focus-visible, .button:focus-within { outline: 3px solid #f0a63a; outline-offset: 2px; }
 .button input { position: absolute; width: 1px; height: 1px; opacity: 0; }
