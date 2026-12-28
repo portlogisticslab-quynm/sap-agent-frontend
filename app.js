@@ -5,7 +5,7 @@ let token = sessionStorage.getItem("saap") || "", project = null, tab = "sum", n
 // Chỉ để ẩn nút; quyền thật do máy chủ kiểm. me là null khi khách xem mà không đăng nhập
 const isAdmin = () => me?.quyen === "Quản trị", mayCreate = () => !!me?.tao_ho_so && !backup;
 const mayEdit = () => isAdmin() || !!project?.sua;
-const changed = new Map(), page = { input: 0, load: 0, rc: 0, sap: 0, link: 0 };   // số liệu sửa chưa lưu; trang đang mở của từng thẻ
+const changed = new Map(), page = { input: 0, load: 0, rc: 0, cap: 0, sap: 0, link: 0 };   // số liệu sửa chưa lưu; trang đang mở của từng thẻ
 
 // Mọi nội dung đi qua textContent, nên chữ trong file người dùng không thể thành mã
 function el(tag, props = {}, ...kids) {
@@ -181,8 +181,8 @@ async function load(id) {
   else if (old) { say("Đang tính lại bằng bản app mới…"); await compute(); say("Đã tính lại bằng bản app mới. Số liệu của hồ sơ giữ nguyên."); }
 }
 
-const TABS = { sum: "Tổng hợp", input: "Số liệu", plan: "Mặt bằng", load: "Tải trọng", combo: "Tổ hợp", rc: "Cốt thép", pile: "Cọc", sap: "Mô hình và nội lực", step: "Các bước" };
-const NEEDS = { sum: "S10", plan: "S2", load: "S4", combo: "S5", rc: "S8", pile: "S9", sap: "S6" };
+const TABS = { sum: "Tổng hợp", input: "Số liệu", plan: "Mặt bằng", load: "Tải trọng", combo: "Tổ hợp", rc: "Cốt thép", cap: "Sức chịu tải cọc", pile: "Kiểm tra cọc", sap: "Mô hình và nội lực", step: "Các bước" };
+const NEEDS = { sum: "S10", plan: "S2", load: "S4", combo: "S5", rc: "S8", cap: "S9A", pile: "S9", sap: "S6" };
 
 function draw() {
   clearTimeout(timer);
@@ -210,6 +210,16 @@ function pages(key, names, body) {
 
 const choose = (code, value) => el("select", { className: "edit", "aria-label": code }, ...FIELDS[code].chon.map((x) => el("option", { value: x, selected: x === value }, x)));
 const setValues = (values) => post(`/projects/${project.id}/values`, { values });
+
+// Biểu đồ N–M: pts là [N, M], dots là các điểm {N, M}
+function nm(pts, dots, label) {
+  const W = 600, H = 360, mx = Math.max(...pts.map((p) => p[1]), ...dots.map((x) => x.M)) * 1.1, lo = Math.min(...pts.map((p) => p[0])), hi = Math.max(...pts.map((p) => p[0]));
+  const X = (m) => 60 + m / mx * (W - 80), Y = (n) => 20 + (hi - n) / (hi - lo) * (H - 50);
+  const c = svg("svg", { viewBox: `0 0 ${W} ${H}`, class: "chart", role: "img", "aria-label": label }, svg("line", { x1: 60, x2: 60, y1: 20, y2: H - 30, class: "axis" }), svg("line", { x1: 60, x2: W - 20, y1: Y(0), y2: Y(0), class: "axis" }),
+    svg("polyline", { points: pts.map((p) => X(p[1]) + "," + Y(p[0])).join(" "), class: "curve" }), ...dots.map((x) => svg("circle", { cx: X(x.M), cy: Y(x.N), r: 4, class: "pt" })));
+  for (const [x, y, t] of [[4, 24, fmt(Math.round(hi))], [4, Y(0) + 4, "0 kN"], [4, H - 32, fmt(Math.round(lo))], [W - 130, H - 8, `M đến ${fmt(Math.round(mx))} kNm`]]) { const l = svg("text", { x, y }); l.textContent = t; c.append(l); }
+  return c;
+}
 
 // Hai nguồn lực đặt cạnh nhau; đổi nguồn là tạo phiên bản mới rồi tính lại
 function source(code, label, file, app, log) {
@@ -403,16 +413,43 @@ const VIEW = {
     };
     return [pages("rc", ["Kiểm tra cốt thép", "Đối chiếu rcdesign"], (i) => [el("div", { className: "wrap" }, ...[own, compare][i]())])];
   },
+  cap(g, run) {
+    const da = g.he_so.map((f) => f.name), KIND = { clay: "Sét", sand: "Cát", rock: "Đá" }, own = g.nguon === "App tự tính";
+    const s7 = run.results.S7 || {}, real = !!s7.nguon && s7.nguon !== "Hồ sơ" && run.results.S9;
+    const f = (x) => el("p", { className: "soft" }, x);
+    const sum = () => [el("p", {}, "Các số dưới đây tính từ địa chất, tiết diện và vật liệu trong hồ sơ, chưa so với nội lực."),
+      el("h3", {}, "Nén"), table(["Cách tính", "Hố khoan yếu nhất", "Theo đất nền (kN)", "Theo vật liệu (kN)", "Sức chịu nén (kN)", "Khống chế bởi"], pick(g.khong_che, "da", "ho_nen", "R_nen", "N_vat_lieu", "nen", "do")),
+      el("h3", {}, "Nhổ, theo đất nền"), table(["Cách tính", "Hố khoan yếu nhất", "Sức chịu nhổ (kN)"], pick(g.khong_che, "da", "ho_nho", "R_nho")),
+      el("h3", {}, "So với lực cọc"),
+      ...(real ? [el("p", {}, `Lực cọc lấy từ ${s7.nguon}, đã cộng trọng lượng cọc.`), table(["Hố khoan", "Nhóm", "N nén", "R nén", "K nén", "N nhổ", "R nhổ", "K nhổ"], pick(run.results.S9.dat_nen, "ho_khoan", "nhom", "N_nen", "R_nen", "K_nen", "N_nho", "R_nho", "K_nho"))]
+        : [el("p", {}, "Chưa có lực cọc từ mô hình. Vào thẻ Mô hình và nội lực để tính bằng OpenSees hoặc SAP2000.")])];
+    const soil = () => {
+      const box = el("div", {}), pickHole = el("select", { "aria-label": "Hố khoan", onchange: () => show() }, ...g.dat_nen.map((x) => el("option", { value: x.ho_khoan }, x.ho_khoan)));
+      pickHole.value = g.khong_che[g.khong_che.length - 1].ho_nen;
+      const show = () => { const x = g.dat_nen.find((h) => h.ho_khoan === pickHole.value); box.replaceChildren(
+        table(["Lớp", "Loại", "Từ (mCD)", "Đến (mCD)", "Dày (m)", "σ′v đáy lớp (kPa)", "f trung bình (kPa)", "Rs (kN)"], x.lop.map((y) => [y.lop, KIND[y.loai], y.tu, y.den, y.day, y.sigma_v, y.f, y.Rs])),
+        el("p", {}, `Tổng ma sát thân Rs = ${fmt(x.Rs)} kN. Mũi cọc ở lớp ${x.lop_mui}: qb = ${fmt(x.qb)} kPa, diện tích mũi ${fmt(x.A_mui)} m², Rb = ${fmt(x.Rb)} kN.`),
+        table(["Cách tính", "γ thân, nén", "γ thân, nhổ", "γ mũi", "γ mô hình", "R nén (kN)", "R nhổ (kN)"], g.he_so.map((k) => [k.name, k.shaft_c, k.shaft_t, k.base, k.model, x[k.name].nen, x[k.name].nho]))); };
+      show();
+      return [el("h3", {}, "Từng lớp tại một hố khoan"), el("p", {}, "Hố khoan: ", pickHole), box,
+        f("Sét: f = α·cu, α = 0,5ψ^(−0,5) khi ψ ≤ 1 và 0,5ψ^(−0,25) khi ψ > 1, ψ = cu/σ′v; qb = 9cu. Cát: f = β·σ′v, qb = Nq·σ′v, có giới hạn trên. Đá: f nhập trực tiếp, qb = n·qu. R nén = (Rs/γ thân + Rb/γ mũi)/γ mô hình; R nhổ chỉ tính Rs."),
+        el("h3", {}, "Mọi hố khoan"), table(["Hố khoan", "Mũi (mCD)", "Lớp mũi", "Rs (kN)", "Rb (kN)", ...da.flatMap((k) => [`Nén, ${k}`, `Nhổ, ${k}`])], g.dat_nen.map((x) => [x.ho_khoan, x.mui, x.lop_mui, x.Rs, x.Rb, ...da.flatMap((k) => [x[k].nen, x[k].nho])]))];
+    };
+    const body = () => [el("p", {}, `Phần kiểm tra đang dùng: ${g.nguon}. Đổi ở thẻ Số liệu, trang Vật liệu.`), ...(g.loi ? [el("p", { className: "s-bad" }, g.loi)] : []),
+      ...g.vat_lieu.flatMap((x) => [el("h3", {}, `Cọc D${fmt(x.D * 1000)}, dày ${fmt(x.t * 1000)} mm, hàng ${x.hang.join(", ")}`),
+        table(["Đại lượng", "App tính", "Bảng nhà sản xuất"], [["Nén dài hạn (kN), dùng cho SLS", x.N_dai_han, g.bang.pdh], ["Mô men nứt khi N = 0 (kNm), dùng cho SLS", x.Mcr, g.bang.mcr], ["Nén cực hạn N Rd (kN), dùng cho ULS", x.N_Rd, g.bang.pnh], ["Mô men cực hạn khi N = 0 (kNm), dùng cho ULS", x.M_Rd0, g.bang.mu], ["Kéo cực hạn (kN)", x.N_keo, "–"]]),
+        nm(x.diem, [], "Biểu đồ N–M của thân cọc"),
+        table(["A (m²)", "W (m³)", "σce (MPa)", "Ap (mm²)", "σpe (MPa)", "fctm (MPa)", "fcd (MPa)", "fpd (MPa)"], pick([x], "A", "W", "sigma_ce", "Ap", "sigma_pe", "fct", "fcd", "fpd"))]),
+      f(`N dài hạn = (fck − σce)·A/4. Mcr = W·(σce + fctm + N/A). Cực hạn theo EN 1992-1-1: bê tông parabol–chữ nhật, thép đàn dẻo, độ lệch tâm tối thiểu bằng D/30 và không dưới 20 mm. ${own ? "Bảng nhà sản xuất chỉ để đối chiếu và có thể ứng với chiều dày thành khác." : ""}`),
+      el("h3", {}, "Độ mảnh"), table(["Hàng", "Lu (m)", "Độ mảnh Lu/i", "Lực tới hạn Euler (kN)"], pick(g.uon_doc, "hang", "Lu", "do_manh", "N_cr")),
+      f("Coi hai đầu ngàm và đỉnh bến trượt ngang được, tiết diện chưa nứt. App chưa đưa uốn dọc vào kiểm tra. Khi lực nén vượt một phần mười lực tới hạn, cần phân tích bậc hai (EN 1992-1-1, 5.8).")];
+    return [pages("cap", ["Kết quả", "Theo đất nền", "Theo vật liệu"], (i) => [sum, soil, body][i]())];
+  },
   pile(g, run) {
-    const pts = g.loi.bieu_do.diem, W = 600, H = 360, mx = Math.max(...pts.map((p) => p[1]), ...g.loi.kiem_tra.map((x) => x.M)) * 1.1, lo = Math.min(...pts.map((p) => p[0])), hi = Math.max(...pts.map((p) => p[0]));
-    const X = (m) => 60 + m / mx * (W - 80), Y = (n) => 20 + (hi - n) / (hi - lo) * (H - 50);
-    const c = svg("svg", { viewBox: `0 0 ${W} ${H}`, class: "chart", role: "img", "aria-label": "Biểu đồ P–M của lõi đầu cọc" }, svg("line", { x1: 60, x2: 60, y1: 20, y2: H - 30, class: "axis" }), svg("line", { x1: 60, x2: W - 20, y1: Y(0), y2: Y(0), class: "axis" }),
-      svg("polyline", { points: pts.map((p) => X(p[1]) + "," + Y(p[0])).join(" "), class: "curve" }), ...g.loi.kiem_tra.map((x) => svg("circle", { cx: X(x.M), cy: Y(x.N), r: 4, class: "pt" })));
-    for (const [x, y, t] of [[4, 24, fmt(Math.round(hi))], [4, Y(0) + 4, "0 kN"], [4, H - 32, fmt(Math.round(lo))], [W - 130, H - 8, `M đến ${fmt(Math.round(mx))} kNm`]]) { const l = svg("text", { x, y }); l.textContent = t; c.append(l); }
     return [el("h3", {}, "Chiều dài tính toán"), ...(run.results.S3.lien_ket === "Liên kết đàn hồi" ? [el("p", {}, "Mô hình đang dùng liên kết đàn hồi. Bảng này chỉ dùng để tính giới hạn chuyển vị ngang.")] : []), table(["Hàng", "T (m)", "zf (m)", "Lu (m)", "Giới hạn ngang (mm)"], pick(run.results.S3.hang, "hang", "T", "zf", "Lu", "gioi_han_ngang")),
       el("h3", {}, "Theo vật liệu"), table(["Hàng", "Nhóm", "N (kN)", "Cho phép", "K nén", "M (kNm)", "Cho phép", "K uốn"], pick(g.vat_lieu, "hang", "nhom", "N", "N_cho_phep", "K_nen", "M", "M_cho_phep", "K_uon")),
       el("h3", {}, "Theo đất nền"), table(["Hố khoan", "Nhóm", "Mũi (mCD)", "Lớp", "N nén", "R nén", "K nén", "N nhổ", "R nhổ", "K nhổ"], pick(g.dat_nen, "ho_khoan", "nhom", "mui", "lop_mui", "N_nen", "R_nen", "K_nen", "N_nho", "R_nho", "K_nho")),
-      el("h3", {}, `Lõi đầu cọc ${g.loi.bieu_do.thep}`), el("p", {}, "Chấm đỏ là N và M trị bao, không xảy ra cùng lúc, nên điểm nằm ngoài đường cong chưa có nghĩa là không đạt. Cần cặp N–M từ SAP2000."), c];
+      el("h3", {}, `Lõi đầu cọc ${g.loi.bieu_do.thep}`), el("p", {}, "Chấm đỏ là N và M trị bao, không xảy ra cùng lúc, nên điểm nằm ngoài đường cong chưa có nghĩa là không đạt. Cần cặp N–M từ SAP2000."), nm(g.loi.bieu_do.diem, g.loi.kiem_tra, "Biểu đồ N–M của lõi đầu cọc")];
   },
   sap(g, run) {
     const s7 = run.results.S7 || {}, real = !!s7.nguon && s7.nguon !== "Hồ sơ";
