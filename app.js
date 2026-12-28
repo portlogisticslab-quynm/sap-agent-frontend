@@ -32,11 +32,11 @@ function say(text, bad = false) { $("message").textContent = text; $("message").
 
 // Trang mở qua Worker ose-failover, Worker chỉ chờ 5 giây rồi chuyển sang máy dự phòng. Vì vậy dữ liệu gọi thẳng máy chính;
 // không tới được thì xem bản sao qua Worker. Lệnh ghi không bao giờ được gửi lại, vì có thể máy chính đã nhận.
-let direct = "", backup = false;
+let direct = "", backup = false, solver = false;          // solver: máy chủ có OpenSees
 function served(r) { backup = r.headers.get("X-Chi-Doc") === "1"; $("backup").hidden = !backup; return r; }
 async function hello() {
   const h = await served(await fetch(api + "/health")).json();
-  needToken = h.can_ma !== false; needAdmin = h.can_tao_quan_tri === true; version = h.version; direct = h.truc_tiep && h.truc_tiep !== location.origin ? h.truc_tiep + "/api" : "";
+  needToken = h.can_ma !== false; needAdmin = h.can_tao_quan_tri === true; version = h.version; solver = h.opensees === true; direct = h.truc_tiep && h.truc_tiep !== location.origin ? h.truc_tiep + "/api" : "";
   $("version").textContent = "Bản " + version;
 }
 async function reach(path, options) {
@@ -169,7 +169,7 @@ async function load(id) {
   else if (old) { say("Đang tính lại bằng bản app mới…"); await compute(); say("Đã tính lại bằng bản app mới. Số liệu của hồ sơ giữ nguyên."); }
 }
 
-const TABS = { sum: "Tổng hợp", input: "Số liệu", plan: "Mặt bằng", load: "Tải trọng", combo: "Tổ hợp", rc: "Cốt thép", pile: "Cọc", sap: "SAP2000", step: "Các bước" };
+const TABS = { sum: "Tổng hợp", input: "Số liệu", plan: "Mặt bằng", load: "Tải trọng", combo: "Tổ hợp", rc: "Cốt thép", pile: "Cọc", sap: "Mô hình và nội lực", step: "Các bước" };
 const NEEDS = { sum: "S10", plan: "S2", load: "S4", combo: "S5", rc: "S8", pile: "S9", sap: "S6" };
 
 function draw() {
@@ -338,7 +338,7 @@ const VIEW = {
   },
   rc(g, run) {
     const x = run.results.rcdesign, log = run.log.rcdesign || {}, again = el("button", { className: "quiet", onclick: () => busy(again, "Đang gọi lại app…", compute) }, "Gọi lại");
-    const own = () => [el("h2", {}, "Kiểm tra cốt thép"), el("p", {}, g.nguon === "SAP2000" ? "Nội lực lấy từ kết quả SAP2000 đã nạp." : "Nội lực lấy từ sheet 15 của file số liệu, vì chưa nạp kết quả SAP2000."),
+    const own = () => [el("h2", {}, "Kiểm tra cốt thép"), el("p", {}, FROM[g.nguon] || FROM["Hồ sơ"]),
     table(["Vị trí", "Dầm", "Thớ", "Thép", "M (kNm)", "V (kN)", "As cần", "As đặt", "K uốn", "wk (mm)", "K nứt", "K cắt"], pick(g.tiet_dien, "vi_tri", "dam", "tho", "thep", "M", "V", "As_req", "As", "K_uon", "wk", "K_nut", "K_cat"))];
     const compare = () => {
       if (!x) return [el("h2", {}, "Đối chiếu rcdesign"), el("div", { className: "alert" }, el("p", {}, `Chưa có kết quả từ app rcdesign. ${log.ghi_chu || ""}`), again)];
@@ -366,20 +366,21 @@ const VIEW = {
       el("h3", {}, `Lõi đầu cọc ${g.loi.bieu_do.thep}`), el("p", {}, "Chấm đỏ là N và M trị bao, không xảy ra cùng lúc, nên điểm nằm ngoài đường cong chưa có nghĩa là không đạt. Cần cặp N–M từ SAP2000."), c];
   },
   sap(g, run) {
-    const s7 = run.results.S7 || {}, real = s7.nguon === "SAP2000";
-    const names = ["Chạy trên máy SAP2000", "Làm bằng tay", "Mô hình", ...(real ? ["Kiểm cân bằng"] : [])];
+    const s7 = run.results.S7 || {}, real = !!s7.nguon && s7.nguon !== "Hồ sơ";
+    const names = ["Tính bằng OpenSees", "Chạy trên máy SAP2000", "Làm bằng tay", "Mô hình", ...(real ? ["Kiểm cân bằng"] : [])];
     const status = el("p", {}, "Nội lực đang dùng: ", state(run.log.S7.trang_thai), " " + run.log.S7.ghi_chu);
-    if (!mayEdit()) return [status, ...(real ? [] : [el("p", { className: "soft" }, "Hồ sơ này chỉ xem nên không gửi sang SAP2000 được. Đăng nhập và tạo hồ sơ của mình để chạy trên máy SAP2000 của anh/chị. Chưa có kết quả SAP2000 thì cốt thép và cọc tính theo nội lực ở sheet 15 của file Excel.")]), ...about(g)];
+    if (!mayEdit()) return [status, ...(real ? [] : [el("p", { className: "soft" }, "Hồ sơ này chỉ xem nên không chạy mô hình được. Đăng nhập và tạo hồ sơ của mình để tính bằng OpenSees hoặc chạy trên máy SAP2000 của anh/chị. Chưa có kết quả mô hình thì cốt thép và cọc tính theo nội lực ở sheet 15 của file Excel.")]), ...about(g)];
     const top = [status,
       ...(project.so_lieu.sap ? [clearSap()] : [])];
-    return [...top, pages("sap", names, (i) => [remote, byHand, () => about(g), () => [table(["Trường hợp", "Phương", "Tổng tải (kN)", "Phản lực (kN)"], pick(s7.balance, "truong_hop", "phuong", "tai", "phan_luc")), ...s7.notes.map((x) => el("p", {}, x))]][i]())];
+    return [...top, pages("sap", names, (i) => [openSees, () => remote(), byHand, () => about(g), () => [table(["Trường hợp", "Phương", "Tổng tải (kN)", "Phản lực (kN)"], pick(s7.balance, "truong_hop", "phuong", "tai", "phan_luc")), ...s7.notes.map((x) => el("p", {}, x))]][i]())];
   },
   step: (log) => [table(["Bước", "Tên", "Trạng thái", "Ghi chú"], Object.entries(log).map(([k, x]) => [k, x.ten, state(x.trang_thai), (x.dung_lai ? "Dùng lại kết quả cũ, đầu vào không đổi. " : "") + (x.ghi_chu || "")]))],
 };
 
-// ---- SAP2000
+// ---- Mô hình: OpenSees trên máy chủ, hoặc SAP2000 trên máy của người dùng
+const FROM = { "Hồ sơ": "Nội lực lấy từ sheet 15 của file số liệu, vì chưa có kết quả SAP2000 hoặc OpenSees.", SAP2000: "Nội lực lấy từ kết quả SAP2000.", OpenSees: "Nội lực lấy từ kết quả OpenSees, tính sơ bộ, chưa đối chiếu với SAP2000." };
 function clearSap() {
-  const b = el("button", { className: "quiet", onclick: () => busy(b, "Đang bỏ kết quả…", async () => { await json(`/projects/${project.id}/sap/clear`, { method: "POST", body: new FormData() }); await compute(); }) }, "Bỏ kết quả SAP2000");
+  const b = el("button", { className: "quiet", onclick: () => busy(b, "Đang bỏ kết quả…", async () => { await json(`/projects/${project.id}/sap/clear`, { method: "POST", body: new FormData() }); await compute(); }) }, `Bỏ kết quả ${project.so_lieu.sap.solver || "SAP2000"}`);
   return el("p", {}, b);
 }
 const about = (g) => [el("p", {}, `Mô hình có ${fmt(g.so_nut)} nút, ${fmt(g.so_thanh)} thanh, ${fmt(g.so_vo)} phần tử vỏ, ${fmt(g.so_truong_hop)} trường hợp tải và ${fmt(g.so_to_hop)} tổ hợp. ${project.so_lieu.v.xu_ly_xien === "Đúng độ xiên" ? "Cọc xiên dựng đúng độ xiên." : "Cọc xiên đang được coi là cọc thẳng."}`),
@@ -401,27 +402,35 @@ const steps = (...rows) => el("ol", {}, ...rows.map((x) => el("li", {}, ...[x].f
 const code = (x) => el("code", {}, x);
 const when = (t) => t ? new Date(t).toLocaleString("vi-VN") : "Chưa nối lần nào";
 
-// Gửi mô hình sang máy có SAP2000 và theo dõi. Hỏi lại mỗi 5 giây khi trang này còn mở
-function remote() {
+function openSees() {
+  return [el("p", {}, "Dùng khi chưa có bản quyền SAP2000. Máy chủ của app giải đúng mô hình sẽ gửi cho SAP2000, rồi đưa nội lực, chuyển vị vào kiểm tra cốt thép, cọc và báo cáo. Không phải cài gì."),
+    ...(solver ? remote(true) : [el("p", { className: "s-bad" }, backup ? "Máy dự phòng chỉ cho xem nên không giải mô hình được. Chờ máy chủ chính chạy lại." : "Bản app này không kèm OpenSees. Dùng app tại sap-agent.ose.vn.")]),
+    el("div", { className: "alert" }, el("p", {}, "Kết quả OpenSees dùng để tính sơ bộ và học tập. Phân tích đàn hồi tuyến tính, chưa đối chiếu với SAP2000 thật. Khi có SAP2000, chạy lại ở trang Chạy trên máy SAP2000; kết quả mới sẽ thay kết quả này.")),
+    el("p", { className: "soft" }, "OpenSees là phần mềm của Đại học California, Berkeley, © The Regents of the University of California, chạy qua OpenSeesPy. App dùng cho giảng dạy, phi thương mại. ", el("a", { href: "https://opensees.berkeley.edu/OpenSees/copyright.php", target: "_blank", rel: "noopener" }, "Điều khoản sử dụng"))];
+}
+
+// Gửi mô hình đi giải và theo dõi. Hỏi lại mỗi 5 giây khi trang này còn mở. here: giải bằng OpenSees trên máy chủ
+function remote(here = false) {
   const box = el("div", {}, el("p", {}, "Đang tải…")), pid = project.id, url = `/projects/${pid}/job`;
   const refresh = async () => {
     clearTimeout(timer);
     let j, ms;
-    try { [j, ms] = await Promise.all([json(url), json("/machines")]); ms = ms.filter((m) => m.cua_toi); }
+    try { [j, ms] = await Promise.all([json(url), here ? [] : json("/machines")]); ms = ms.filter((m) => m.cua_toi); }
     catch (e) { box.replaceChildren(el("p", { className: "s-bad" }, `Chưa xem được trạng thái: ${e.message}`)); if (box.isConnected) timer = setTimeout(refresh, 5000); return; }
     if (!box.isConnected || project.id !== pid) return;
     const live = j && ["Đang chờ", "Đang chạy"].includes(j.trang_thai), online = ms.filter((m) => m.truc_tuyen);
     if (box.dataset.live && j && j.trang_thai === "Xong") {
       delete box.dataset.live;
-      return busy(null, "Đã có kết quả SAP2000, đang mở…", async () => { tab = "sum"; await load(pid); if (!project.lan_chay) await compute(); say("Đã cập nhật hồ sơ bằng kết quả SAP2000."); });
+      return busy(null, `Đã có kết quả ${j.bo_giai}, đang mở…`, async () => { tab = "sum"; await load(pid); if (!project.lan_chay) await compute(); say(`Đã cập nhật hồ sơ bằng kết quả ${j.bo_giai}.`); });
     }
     if (live) box.dataset.live = "1"; else delete box.dataset.live;
     const send = (path, text) => (e) => busy(e.target, text, async () => { await post(path); await refresh(); });
-    box.replaceChildren(
+    const stop = el("button", { className: "quiet", onclick: send(url + "/cancel", "Đang hủy…") }, "Hủy lần chạy này");
+    box.replaceChildren(...(here ? [el("div", { className: "row" }, live ? stop : el("button", { onclick: send(`/projects/${pid}/opensees`, "Đang gửi…") }, "Tính bằng OpenSees"), el("span", { className: "soft" }, "Thường mất dưới 1 phút với bến nhỏ, vài phút với bến lớn. Có thể đóng trang, kết quả vẫn được lưu."))] : [
       el("p", {}, online.length ? `Máy của anh/chị đang trực tuyến: ${online.map((m) => m.ten).join(", ")}.` : ms.length ? "Máy của anh/chị chưa trực tuyến. Mở chay.bat trên máy SAP2000; việc gửi đi sẽ chờ đến khi máy đó nối lại." : "Anh/chị chưa nối máy SAP2000 nào. Bấm Máy và hướng dẫn kết nối để thêm máy của mình."),
-      el("div", { className: "row" }, live ? el("button", { className: "quiet", onclick: send(url + "/cancel", "Đang hủy…") }, "Hủy lần chạy này") : el("button", { disabled: !ms.length, onclick: send(url, "Đang gửi…") }, "Gửi sang máy SAP2000 của tôi"),
-        el("button", { className: "quiet", onclick: openMachines }, "Máy và hướng dẫn kết nối")),
-      ...(j ? [el("h3", {}, "Lần chạy gần nhất"), table(["Trạng thái", "Nội dung", "Máy", "Gửi lúc", "Xong lúc"], [[state(j.trang_thai), j.noi_dung, j.may, when(j.tao), j.xong ? when(j.xong) : ""]])] : []));
+      el("div", { className: "row" }, live ? stop : el("button", { disabled: !ms.length, onclick: send(url, "Đang gửi…") }, "Gửi sang máy SAP2000 của tôi"),
+        el("button", { className: "quiet", onclick: openMachines }, "Máy và hướng dẫn kết nối"))]),
+      ...(j ? [el("h3", {}, "Lần chạy gần nhất"), table(["Trạng thái", "Nội dung", "Chạy trên", "Gửi lúc", "Xong lúc"], [[state(j.trang_thai), j.noi_dung, j.may, when(j.tao), j.xong ? when(j.xong) : ""]])] : []));
     timer = setTimeout(refresh, 5000);
   };
   queueMicrotask(refresh);
@@ -470,7 +479,7 @@ function guide() {
       ["Mở ", code("kiem-tra.bat"), ". Chương trình thử nối app rồi mở SAP2000. Kết quả đúng là dòng \"Máy đã sẵn sàng\"."]),
     el("h3", {}, "3. Chạy hằng ngày"), steps(
       ["Mở ", code("chay.bat"), " và giữ cửa sổ đó. Trang Các máy đã nối sẽ hiện Trực tuyến."],
-      "Trên máy bất kỳ, đăng nhập đúng tài khoản đã nối máy, mở hồ sơ của mình, bấm Tính, vào thẻ SAP2000 và bấm Gửi sang máy SAP2000 của tôi.",
+      "Trên máy bất kỳ, đăng nhập đúng tài khoản đã nối máy, mở hồ sơ của mình, bấm Tính, vào thẻ Mô hình và nội lực, trang Chạy trên máy SAP2000, bấm Gửi sang máy SAP2000 của tôi.",
       "Máy SAP2000 tự nhập mô hình, chạy phân tích, đọc nội lực và gửi về. App kiểm cân bằng tải rồi tính lại cốt thép, cọc và chuyển vị.",
       ["Mô hình .sdb được giữ ở ", code("Documents\\sap-mo-hinh"), " trên máy SAP2000 để kỹ sư mở xem."],
       "Trong lúc chạy, không đăng xuất Windows và tắt chế độ ngủ của máy. Khóa màn hình thì được."),

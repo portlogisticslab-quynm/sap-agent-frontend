@@ -50,7 +50,7 @@ h1 small { font-size: .8rem; font-weight: 400; opacity: .75; margin-left: 8px; }
 .tools { margin-bottom: 16px; } .check { display: flex; gap: 6px; align-items: center; white-space: nowrap; }
 td small { display: block; color: var(--soft); } .soft { color: var(--soft); margin-top: 12px; }
 #backup { margin: 0; max-width: none; padding: 10px 24px; background: #fff3d6; border-bottom: 1px solid #e0bf6a; }
-.alert { border: 1px solid #e3b4ae; background: #fdf3f1; border-radius: 6px; padding: 12px; margin-bottom: 12px; } .alert p { overflow-wrap: anywhere; }
+.alert { border: 1px solid #e3b4ae; background: #fdf3f1; border-radius: 6px; padding: 12px; margin: 12px 0; } .alert p { overflow-wrap: anywhere; }
 @media (max-width: 760px) { .split { grid-template-columns: minmax(0, 1fr); } .pages { flex-direction: row; overflow-x: auto; } .pages button { white-space: nowrap; } }
 .wrap th { white-space: normal; vertical-align: bottom; } .wrap td:first-child { min-width: 150px; }
 code { background: var(--bg); border: 1px solid var(--line); border-radius: 4px; padding: 1px 6px; overflow-wrap: anywhere; user-select: all; }
