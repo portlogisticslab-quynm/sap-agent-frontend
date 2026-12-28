@@ -1,0 +1,443 @@
+"use strict";
+const $ = (id) => document.getElementById(id);
+const api = (window.SAAP_API || "") + "/api";
+let token = sessionStorage.getItem("saap") || "", project = null, tab = "sum", needToken = true, version = "";
+const changed = new Map(), page = { input: 0, load: 0, rc: 0, sap: 0, link: 0 };   // số liệu sửa chưa lưu; trang đang mở của từng thẻ
+
+// Mọi nội dung đi qua textContent, nên chữ trong file người dùng không thể thành mã
+function el(tag, props = {}, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) k in e && k !== "list" ? (e[k] = v) : e.setAttribute(k, v);
+  e.append(...kids.filter((x) => x !== null && x !== undefined));
+  return e;
+}
+function svg(tag, props = {}, ...kids) {
+  const e = document.createElementNS("http://www.w3.org/2000/svg", tag);
+  for (const [k, v] of Object.entries(props)) e.setAttribute(k, v);
+  e.append(...kids);
+  return e;
+}
+const fmt = (x) => typeof x !== "number" ? (x ?? "") : x.toLocaleString("vi-VN", { maximumFractionDigits: Math.abs(x) >= 1000 ? 0 : Math.abs(x) >= 1 ? 2 : 3 });
+// K hiện ba số lẻ, làm tròn xuống, để 1,049 không hiện thành 1,05
+const ratio = (k) => (Math.floor(k * 1000 + 1e-9) / 1000).toLocaleString("vi-VN", { minimumFractionDigits: 3 });
+const exact = (x) => typeof x === "number" ? x.toLocaleString("vi-VN", { maximumFractionDigits: 6 }) : (x ?? "");
+const TONE = { "Đạt": "ok", "Xong": "ok", "Trực tuyến": "ok", "Đang chạy": "warn", "Thiếu dự trữ": "warn", "Chưa kết luận": "warn", "Cảnh báo": "warn", "Giả định": "warn", "Không đạt": "bad", "Lỗi": "bad", "Bị chặn": "bad", "Sai": "bad" };
+let timer = 0;                                          // lịch hỏi lại trạng thái máy SAP2000
+const state = (s) => el("span", { className: "s s-" + (TONE[s] || "wait") }, s);
+
+function say(text, bad = false) { $("message").textContent = text; $("message").className = bad ? "bad" : ""; }
+
+// Trang mở qua Worker ose-failover, Worker chỉ chờ 5 giây rồi chuyển sang máy dự phòng. Vì vậy dữ liệu gọi thẳng máy chính;
+// không tới được thì xem bản sao qua Worker. Lệnh ghi không bao giờ được gửi lại, vì có thể máy chính đã nhận.
+let direct = "", backup = false;
+function served(r) { backup = r.headers.get("X-Chi-Doc") === "1"; $("backup").hidden = !backup; return r; }
+async function hello() {
+  const h = await served(await fetch(api + "/health")).json();
+  needToken = h.can_ma !== false; version = h.version; direct = h.truc_tiep && h.truc_tiep !== location.origin ? h.truc_tiep + "/api" : "";
+  $("version").textContent = "Bản " + version;
+}
+async function reach(path, options) {
+  const write = options.method === "POST", wait = "Máy chủ chính đang mất kết nối nên chưa lưu và chưa tính được. Thử lại sau ít phút.";
+  if (backup && write) { await hello(); if (backup) throw new Error(wait); }
+  if (direct && !backup) {
+    try { return await fetch(direct + path, options); }
+    catch (e) { if (write) { await hello(); throw backup ? new Error(wait) : e; } }
+  }
+  return served(await fetch(api + path, options));
+}
+setInterval(() => { if (backup) hello().catch(() => {}); }, 30000);
+
+async function call(path, options = {}) {
+  const r = await reach(path, { ...options, headers: { ...options.headers, authorization: "Bearer " + token } });
+  if (r.status === 401) { token = ""; sessionStorage.removeItem("saap"); show("login"); throw new Error("Mã truy cập không đúng."); }
+  if (!r.ok) {
+    let d = null;
+    try { d = (await r.json()).detail; } catch { /* máy chủ không trả JSON */ }
+    throw new Error(d?.loi ? "Số liệu chưa nạp được:\n" + d.loi.map((x) => "• " + x).join("\n") : typeof d === "string" ? d : `Máy chủ báo lỗi ${r.status}.`);
+  }
+  return r;
+}
+const json = async (path, options) => (await call(path, options)).json();
+
+async function busy(button, text, work) {
+  if (button) button.disabled = true;
+  say(text);
+  try { await work(); if ($("message").textContent === text) say(""); }
+  catch (e) { say(e instanceof TypeError ? "Không kết nối được máy chủ. Kiểm tra mạng rồi thử lại." : e.message, true); }
+  finally { if (button) button.disabled = false; }
+}
+function show(id) { clearTimeout(timer); for (const x of ["login", "home", "sapbox", "project"]) $(x).hidden = x !== id; $("logout").hidden = id === "login" || !needToken; $("machines").hidden = id === "login" || id === "sapbox"; }
+
+async function save(path, name) {
+  const url = URL.createObjectURL(await (await call(path)).blob());
+  el("a", { href: url, download: name }).click();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+}
+function table(cols, rows) {
+  const num = cols.map((_, i) => rows.some((r) => typeof r[i] === "number") && rows.every((r) => r[i] === null || r[i] === undefined || typeof r[i] === "number"));
+  return el("div", { className: "scroll" }, el("table", {},
+    el("thead", {}, el("tr", {}, ...cols.map((c, i) => el("th", { className: num[i] ? "n" : "" }, c)))),
+    el("tbody", {}, ...rows.map((r) => el("tr", {}, ...r.map((x, i) => el("td", { className: num[i] ? "n" : "" }, x instanceof Node ? x : /^K( |$)/.test(cols[i]) && typeof x === "number" ? ratio(x) : String(fmt(x)))))))));
+}
+const pick = (rows, ...keys) => rows.map((r) => keys.map((k) => k === "trang_thai" || k === "muc" ? state(r[k]) : r[k]));
+
+let FIELDS = null, PAGES = null;                        // tên, đơn vị, ghi chú của số liệu; máy chủ chỉ trả về khi có mã truy cập
+async function home() {
+  if (!FIELDS) { const f = await json("/fields"); FIELDS = f.so_lieu; PAGES = f.trang; }
+  show("home");
+  const rows = await json("/projects");
+  $("list").replaceChildren(rows.length ? table(["Tên", "Phiên bản", "Ngày tạo", ""], rows.map((p) => [p.ten, p.phien_ban, new Date(p.luc).toLocaleString("vi-VN"),
+    el("button", { className: "quiet", onclick: (e) => busy(e.target, "Đang mở…", () => load(p.id)) }, "Mở")])) : el("p", {}, "Chưa có hồ sơ nào. Nạp file Excel để bắt đầu."));
+}
+function open(p) { project = p; changed.clear(); show("project"); draw(); }
+const compute = async () => open(await json(`/projects/${project.id}/run`, { method: "POST" }));
+// Kết quả của bản app cũ có cấu trúc khác, nên mở ra là tính lại; số liệu không đổi
+async function load(id) {
+  const p = await json("/projects/" + id), old = p.lan_chay && p.lan_chay.phien_ban_app !== version;
+  if (old) p.lan_chay = null;
+  open(p);
+  if (old && backup) say("Kết quả của hồ sơ này do bản app cũ tính. Máy dự phòng không tính lại được.", true);
+  else if (old) { say("Đang tính lại bằng bản app mới…"); await compute(); say("Đã tính lại bằng bản app mới. Số liệu của hồ sơ giữ nguyên."); }
+}
+
+const TABS = { sum: "Tổng hợp", input: "Số liệu", plan: "Mặt bằng", load: "Tải trọng", combo: "Tổ hợp", rc: "Cốt thép", pile: "Cọc", sap: "SAP2000", step: "Các bước" };
+const NEEDS = { sum: "S10", plan: "S2", load: "S4", combo: "S5", rc: "S8", pile: "S9", sap: "S6" };
+
+function draw() {
+  clearTimeout(timer);
+  $("name").textContent = project.ten;
+  $("meta").textContent = `Phiên bản ${project.phien_ban}. ${project.ghi_chu}. ${new Date(project.luc).toLocaleString("vi-VN")}`;
+  $("export").disabled = !project.lan_chay;
+  $("tabs").replaceChildren(...Object.entries(TABS).map(([k, t]) => el("button", { role: "tab", "aria-selected": String(k === tab), onclick: () => { tab = k; draw(); } }, t)));
+  const run = project.lan_chay, need = NEEDS[tab];
+  if (tab !== "input" && !run) return $("view").replaceChildren(el("p", {}, "Phiên bản này chưa tính. Bấm Tính để có kết quả."));
+  // Nguồn lực đang chọn bị lỗi thì cho đổi nguồn ngay tại đây
+  const v = project.so_lieu.v, stuck = tab === "load" && run && !run.results.S4 ? [["nguon_va", "Phản lực đệm (kN)", [v.dem_r, v.dem_loai], run.log.berthing], ["nguon_neo", "Lực lên một bích (kN)", [null, "Bảng lực neo trong file số liệu"], run.log.mooring]].filter(([k]) => v[k] !== "Hồ sơ") : [];
+  if (need && !run.results[need]) return $("view").replaceChildren(...stuck.map(([k, t, file, log]) => source(k, t, file, null, log)), el("p", { className: "s-bad" }, `Chưa có kết quả bước ${need}: ${run.log[need].ghi_chu}`), ...VIEW.step(run.log));
+  try { $("view").replaceChildren(...VIEW[tab](tab === "step" ? run.log : tab === "input" ? null : run.results[need], run)); }
+  catch (e) { $("view").replaceChildren(el("p", { className: "s-bad" }, `Không hiện được thẻ này (${e.message}). Bấm Tính để tính lại; nếu vẫn lỗi, gửi dòng này cho người phát triển.`)); }
+}
+
+// Danh sách trang bên trong một thẻ
+function pages(key, names, body) {
+  const box = el("div", { className: "page" }), nav = el("div", { className: "pages", role: "tablist" });
+  const go = (i) => { page[key] = i; [...nav.children].forEach((b, k) => b.setAttribute("aria-selected", String(k === i))); box.replaceChildren(...body(i)); };
+  nav.append(...names.map((n, i) => el("button", { role: "tab", onclick: () => go(i) }, ...[n].flat())));
+  go(Math.min(page[key], names.length - 1));
+  return el("div", { className: "split" }, nav, box);
+}
+
+const choose = (code, value) => el("select", { className: "edit", "aria-label": code }, ...FIELDS[code].chon.map((x) => el("option", { value: x, selected: x === value }, x)));
+const setValues = (values) => json(`/projects/${project.id}/values`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ values }) });
+
+// Hai nguồn lực đặt cạnh nhau; đổi nguồn là tạo phiên bản mới rồi tính lại
+function source(code, label, file, app, log) {
+  const s = choose(code, project.so_lieu.v[code]), name = FIELDS[code].chon.find((x) => x !== "Hồ sơ"), again = el("button", { className: "quiet", onclick: () => busy(again, "Đang gọi lại app…", compute) }, "Gọi lại");
+  s.onchange = () => busy(s, "Đang tính lại…", async () => { await setValues({ [code]: s.value }); await compute(); });
+  return el("div", {}, el("p", {}, "Nguồn đang dùng: ", s),
+    ...(app ? [] : [el("div", { className: "alert" }, el("p", {}, `Chưa có kết quả từ app ${name}. ${log ? log.ghi_chu : ""}`), again)]),
+    table(["Nguồn", label, "Chi tiết"], [["Hồ sơ", ...file], ...(app ? [[name, ...app]] : [])]));
+}
+
+const DOUBT = ["Giả định", "Suy ra", "Chờ bổ sung"];
+// Bảng của hồ sơ, chỉ để xem: [tên, cột, các dòng]
+const LOAD_NAMES = { SW: "Bản thân", LL: "Hàng hóa", BL: "Va tàu", ML: "Neo tàu", CR: "Cần trục", WA: "Sóng", WI: "Gió", CU: "Dòng chảy", TM: "Nhiệt độ" };
+const FORCE = [["Trường hợp", "case"], ["Điểm neo", "point"], ["Dọc bến Tx (kN)", "tx"], ["Ngang bến Ny (kN)", "ny"], ["Đứng Vz (kN)", "vz"]];
+const TABLES = {
+  ships: ["Đội tàu", [["DWT", "dwt"], ["LOA (m)", "loa"], ["LBP (m)", "lbp"], ["B (m)", "b"], ["Mớn đầy (m)", "draft"], ["Mớn dằn (m)", "draft_ballast"], ["Lượng giãn nước (t)", "disp"], ["Ce", "ce"], ["FS", "fs"]]],
+  mooring_sls: ["Lực neo khi khai thác (SLS)", FORCE], mooring_uls: ["Lực neo cực hạn tại một bích (ULS)", FORCE],
+  axes: ["Trục dọc", [["Trục", "name"], ["Y từ mép biển (m)", "y"], ["Dầm dọc", "beam"]]],
+  sections: ["Tiết diện dầm", [["Mã", "code"], ["Tên", "name"], ["b (m)", "b"], ["h (m)", "h"]]],
+  piles: ["Hàng cọc", [["Hàng", "row"], ["Trục", "axis"], ["Lệch X (m)", "dx"], ["Lệch Y (m)", "dy"], ["Đặt ở", "frames"], ["Độ xiên gốc 1:n", "rake"], ["Hướng xiên", "rake_dir"], ["D (m)", "d"], ["t (m)", "t"], ["Mặt đất (mCD)", "ground"], ["nh (kN/m³)", "nh"]]],
+  boreholes: ["Hố khoan", [["Hố", "name"], ["Miệng hố (mCD)", "top"], ["Chiều dài cọc (m)", "pile_length"]]],
+  soils: ["Chỉ tiêu cơ lý theo lớp", [["Lớp", "layer"], ["Loại", (r) => ({ clay: "Sét", sand: "Cát", rock: "Đá" })[r.kind]], ["γ (kN/m³)", "gamma"], ["cu (kPa)", "cu"], ["β", "beta"], ["fs lớn nhất (kPa)", "fs_max"], ["Nq", "nq"], ["qb lớn nhất (kPa)", "qb_max"], ["qu (kPa)", "qu"], ["fs đá (kPa)", "fs_rock"]]],
+  pile_factors: ["Hệ số sức kháng của cọc", [["Cách tính", "name"], ["Thân, nén", "shaft_c"], ["Thân, nhổ", "shaft_t"], ["Mũi", "base"], ["Mô hình", "model"]]],
+  layers: ["Địa tầng", [["Hố", "bh"], ["Lớp", "layer"], ["Đáy lớp (mCD)", "bottom"]]],
+  strips: ["Dải tải ngang bến", [["Dải", "name"], ["Y đầu (m)", "y0"], ["Y cuối (m)", "y1"], ["q (kN/m²)", "q"]]],
+  patterns: ["Sơ đồ xếp tải", [["Sơ đồ", "name"], ["Dọc bến", "along"], ["Ngang bến", "across"]]],
+  beam_forces: ["Nội lực và thép dầm", [["Vị trí", "where"], ["Dầm", "section"], ["Thớ căng", "face"], ["M ULS (kNm)", "m_uls"], ["M QP (kNm)", "m_qp"], ["V ULS (kN)", "v_uls"], ["Thép", (r) => `${fmt(r.n_bars)}D${fmt(r.dia)}`], ["Đai", (r) => `${fmt(r.legs)} nhánh, bước ${fmt(r.s_link)} mm`]]],
+  pile_forces: ["Lực cọc", [["Hàng", "row"], ["Nhóm", "group"], ["Nén (kN)", "comp"], ["Nhổ (kN)", "tens"], ["M (kNm)", "m"]]],
+};
+function caseTable(key) {
+  const c = project.so_lieu, loads = Object.keys(LOAD_NAMES);
+  if (key === "caps") return [el("h3", {}, "Đài cọc (kN mỗi đài)"), table(["Loại", "Trọng lượng"], Object.entries(c.caps))];
+  if (key === "gamma") return [el("h3", {}, "Hệ số cho từng loại tải"), table(["Tải", "γ ULS-B", "γ ULS-C", "ψ0", "ψ1", "ψ2"], loads.map((k) => [`${k}, ${LOAD_NAMES[k].toLowerCase()}`, ...["ULS-B", "ULS-C", "psi0", "psi1", "psi2"].map((f) => c.gamma[f][k] ?? null)])),
+    el("p", {}, `Khi kiểm nhổ cọc, bản thân nhân ${fmt(c.gamma.NHO.SW)}.`)];
+  if (key === "roles") return [el("h3", {}, "Vai trò của tải trong từng tổ hợp"), el("p", {}, "G là tải thường xuyên, C là tải chủ đạo, K là tải đi kèm (nhân ψ0). Hệ số cuối cùng xem ở thẻ Tổ hợp."), table(["Tổ hợp", ...loads], Object.entries(c.roles).map(([n, r]) => [n, ...loads.map((k) => r[k] ?? "")]))];
+  const [title, cols] = TABLES[key];
+  return [el("h3", {}, title), c[key].length ? table(cols.map((x) => x[0]), c[key].map((r) => cols.map(([, k]) => typeof k === "function" ? k(r) : r[k]))) : el("p", {}, "Chưa nhập.")];
+}
+
+const VIEW = {
+  sum(s, run) {
+    const n = Object.entries(s.dem).map(([k, v]) => `${v} ${k[0].toLowerCase()}${k.slice(1)}`).join(", ");
+    return [el("p", {}, `Có ${s.bang.length} điều kiện: ${n}. K là giới hạn chia giá trị; mức dự trữ yêu cầu từ ${fmt(project.so_lieu.v.k_min)} đến ${fmt(project.so_lieu.v.k_max)}.`),
+      table(["Nhóm", "Điều kiện", "Giá trị", "Giới hạn", "Đơn vị", "K", "Trạng thái", "Ghi chú"], pick(s.bang, "nhom", "ten", "gia_tri", "gioi_han", "don_vi", "K", "trang_thai", "ghi_chu")),
+      ...(run.results.S0.ket_qua.length ? [el("h3", {}, "Cảnh báo số liệu"), table(["Mức", "Nội dung"], pick(run.results.S0.ket_qua, "muc", "noi_dung"))] : [])];
+  },
+  input() {
+    const { v, status } = project.so_lieu;
+    const search = el("input", { type: "search", placeholder: "Tìm theo tên hoặc mã, ví dụ đệm, fck", "aria-label": "Tìm số liệu" });
+    const doubt = el("input", { type: "checkbox" }), count = el("span"), box = el("div");
+    const apply = el("button", { onclick: () => busy(apply, "Đang lưu và tính lại…", async () => { open(await setValues(Object.fromEntries(changed))); await compute(); say(`Đã lưu thành phiên bản ${project.phien_ban} và tính lại.`); }) }, "Lưu và tính lại");
+    const note = () => { apply.disabled = !changed.size; count.textContent = changed.size ? `${changed.size} số chưa lưu` : ""; };
+    const set = (k, x) => { x === v[k] ? changed.delete(k) : changed.set(k, x); note(); };
+    const row = (k) => {
+      const f = FIELDS[k], name = el("span", {}, f.ten, el("small", {}, k)), tail = [f.don_vi, state(status[k] || ""), f.ghi_chu];
+      const now = changed.has(k) ? changed.get(k) : v[k];
+      if (k === "dem_z") return [name, "App tự tính", ...tail];
+      if (f.chon) { const s = choose(k, now); s.onchange = () => set(k, s.value); return [name, s, ...tail]; }
+      const input = el("input", { className: "edit", value: exact(now), "aria-label": f.ten });
+      input.onchange = () => {
+        const t = input.value.trim();
+        let x = t === "" ? null : t;
+        if (x !== null && (typeof v[k] === "number" || k === "ct_x1")) {
+          // Chỉ nhận kiểu Việt Nam: 1.234,5. Dấu chấm phải đúng nhóm ba số, để 1.088 không bị hiểu nhầm thành 1,088
+          if (!/^[-−]?(\d+|\d{1,3}(\.\d{3})+)(,\d+)?$/.test(t)) { say(`${f.ten}: nhập số thập phân bằng dấu phẩy, ví dụ 1,05.`, true); input.value = exact(v[k]); changed.delete(k); return note(); }
+          x = Number(t.replace(/\./g, "").replace(",", ".").replace("−", "-"));
+        }
+        say(""); set(k, x);
+      };
+      return [name, input, ...tail];
+    };
+    const grid = (codes) => table(["Thông số", "Giá trị", "Đơn vị", "Trạng thái", "Nguồn, ghi chú trong file mẫu"], codes.map(row));
+    const body = (i) => {
+      const p = PAGES[i], parts = p.muc.flatMap((m) => [el("h3", {}, m.ten), grid(m.ma)]);
+      return [el("h2", {}, p.ten), ...parts, ...p.bang.flatMap(caseTable), ...(p.bang.length ? [el("p", { className: "soft" }, "Các bảng nhiều dòng chỉ xem ở đây. Muốn sửa thì sửa trong file Excel rồi bấm Nạp lại Excel.")] : [])];
+    };
+    const names = PAGES.map((p) => { const n = p.muc.flatMap((m) => m.ma).filter((k) => DOUBT.includes(status[k])).length; return n ? [p.ten, el("span", { className: "badge", title: "Số ô cần xác nhận" }, String(n))] : p.ten; });
+    const fill = () => {
+      const q = search.value.trim().toLowerCase();
+      if (!q && !doubt.checked) return box.replaceChildren(pages("input", names, body));
+      const found = PAGES.map((p) => [p.ten, p.muc.flatMap((m) => m.ma).filter((k) => (k.includes(q) || FIELDS[k].ten.toLowerCase().includes(q)) && (!doubt.checked || DOUBT.includes(status[k])))]).filter((x) => x[1].length);
+      box.replaceChildren(...(found.length ? found.flatMap(([t, codes]) => [el("h3", {}, t), grid(codes)]) : [el("p", {}, "Không có số liệu nào khớp.")]));
+    };
+    search.oninput = fill; doubt.onchange = fill; note(); fill();
+    return [el("div", { className: "row tools" }, el("div", { className: "grow" }, search), el("label", { className: "check" }, doubt, "Chỉ hiện số cần xác nhận"), count, apply), box];
+  },
+  plan(g) {
+    const v = project.so_lieu.v, { l_pd: L, b_ben: B } = v;
+    const s = svg("svg", { viewBox: `-6 -8 ${L + 12} ${B + 16}`, role: "img", "aria-label": `Mặt bằng ${g.so_coc} cọc` }, svg("rect", { x: 0, y: 0, width: L, height: B, class: "slab" }));
+    for (const d of g.dam) s.append(svg("line", { x1: d.x0, x2: d.x1, y1: d.y0, y2: d.y1, class: d.loai === "DCT" ? "rail" : "beam" }));
+    for (const c of g.coc) s.append(svg("circle", { cx: c.x, cy: c.y, r: .55, class: c.xien_goc ? "raked" : "pile" }));
+    const a = svg("text", { x: 0, y: -3 }), b = svg("text", { x: 0, y: B + 5 });
+    a.textContent = "Phía biển"; b.textContent = "Phía bờ"; s.append(a, b);
+    return [el("p", {}, `${g.so_coc} cọc, ${g.dem_va.length} đệm va, ${g.bich_neo.length} bích neo. Đường đỏ là dầm cần trục. Chấm cam là cọc xiên, mô hình ${v.xu_ly_xien === "Đúng độ xiên" ? "dựng đúng độ xiên" : "đang coi là cọc thẳng (đổi ở thẻ Số liệu, trang Bố trí cọc)"}.`), el("div", { className: "scroll" }, s),
+      el("h3", {}, "Khối lượng bê tông (m³)"), table(["Phần", "Thể tích"], Object.entries(g.the_tich_be_tong))];
+  },
+  load(g, run) {
+    const b = run.results.berthing, m = run.results.mooring, c = project.so_lieu, v = c.v, big = Math.max(0, ...c.mooring_sls.map((x) => Math.hypot(x.tx, x.ny, x.vz)));
+    const w = g.WA.coc, names = { khai_thac: "Khai thác", cuc_han: "Cực hạn" }, sum = (rows) => Math.max(0, ...rows.map((x) => x.tong_kN));
+    const top = b?.dem[0], K = (k) => k ? ratio(k) : "không có";
+    const list = [
+      ["Tóm tắt", () => [table(["Tải", "Trị đại diện", "Đơn vị", "Ghi chú"], [
+        ["BL, va tàu", g.BL.R, "kN mỗi đệm", `Nguồn: ${g.BL.nguon}. ${g.BL.dem}, ma sát dọc bến ${fmt(g.BL.ma_sat)} kN`],
+        ["ML, neo tàu khai thác", g.ML.luc_lon_nhat_SLS, "kN mỗi bích", `Nguồn: ${g.ML.nguon}`], ["ML, neo tàu cực hạn", g.ML.suc_bich, "kN mỗi bích", "Theo sức chịu của bích"],
+        ["SW, bản thân", g.SW.tong_chung_kN, "kN", "Chưa kể cọc và hà bám"], ["LL, hàng hóa", sum(g.LL), "kN", `Sơ đồ nặng nhất trong ${g.LL.length} sơ đồ`],
+        ["CR, cần trục khai thác", Math.max(g.CR.khai_thac.bien, g.CR.khai_thac.bo), "kN mỗi bánh", `Ray biển ${fmt(g.CR.khai_thac.bien)}, ray bờ ${fmt(g.CR.khai_thac.bo)}`], ["CR, cần trục khi bão", Math.max(g.CR.bao.bien, g.CR.bao.bo), "kN mỗi bánh", `Ray biển ${fmt(g.CR.bao.bien)}, ray bờ ${fmt(g.CR.bao.bo)}`],
+        ["WI, gió cực hạn", g.WI.cuc_han.tong_len_mat_dai, "kN", "Lên mặt dài của bến"], ["WA, sóng cực hạn", w.cuc_han.luc_mot_coc, "kN mỗi cọc", ""], ["CU, dòng chảy", g.CU.coc_x, "kN/m cọc", "Theo phương dọc bến"],
+        ["TM, nhiệt độ", g.TM.tang, "°C", `Giảm ${fmt(Math.abs(g.TM.giam))} °C`], ["EP, áp lực đất", g.EP.co ? -g.EP.thuong_xuyen.Fy : null, "kN/m", g.EP.co ? "Đất và nước, đẩy ra biển" : "Bến không có tường chắn đất"]])]],
+      ["Va tàu", () => [source("nguon_va", "Phản lực đệm (kN)", [v.dem_r, `${v.dem_loai}, hấp thụ ${fmt(v.dem_ead)} kNm`], b && [top?.R ?? null, `${top ? `${top.hang} ${top.ten}, hấp thụ ${fmt(top.E)} kNm` : "Không tìm được đệm"}. Năng lượng cần ${fmt(b.E_can)} kNm. ${b.ghi_chu}`], run.log.berthing),
+        el("h3", {}, "Năng lượng va theo từng tàu"), el("p", {}, `Đệm đang dùng: ${g.BL.dem}, hấp thụ ${fmt(g.BL.hap_thu)} kNm.`), table(["DWT", "EC (kNm)", "EC × FS (kNm)", "K", "Lực va lên bến (kN)", "Ma sát dọc bến (kN)"], pick(g.BL.tau, "dwt", "EC", "EA", "K").map((x) => [...x, g.BL.R, g.BL.ma_sat])), el("p", { className: "soft" }, "Lực va lấy bằng phản lực đặc trưng của đệm, nên giống nhau cho mọi tàu."),
+        ...(b ? [el("h3", {}, "Năng lượng va theo berthing, PIANC 2024"), table(["DWT", "EC (kNm)", "Ce", "Cm", "γE", "Năng lượng thiết kế (kNm)", "K với đệm hồ sơ"], pick(b.tau, "dwt", "EC", "Ce", "Cm", "gamma_E", "EA", "K")),
+          el("h3", {}, "Các đệm berthing đề xuất"), table(["Hãng", "Loại", "Hấp thụ (kNm)", "Phản lực (kN)"], pick(b.dem, "hang", "ten", "E", "R"))] : []),
+        el("h3", {}, "Lực đặt lên mô hình"), el("p", {}, `Đặt ở cao độ ${fmt(g.BL.z)} mCD. Mỗi trường hợp là một đệm chịu va, ma sát dọc bến theo hai chiều.`), table(["Trường hợp", "X (m)", "Fx (kN)", "Fy (kN)", "Mx (kNm)", "My (kNm)"], pick(g.BL.truong_hop, "ten", "x", "Fx", "Fy", "Mx", "My"))]],
+      ["Neo tàu", () => [source("nguon_neo", "Lực lớn nhất lên một bích (kN)", [big, "Bảng lực neo khai thác trong file số liệu"], m && [m.bat_loi.Smax, `Gió ${m.bat_loi.theta_w}°, dòng chảy ${m.bat_loi.theta_c}°. ${m.ghi_chu}`], run.log.mooring),
+        el("p", {}, `Sức chịu của bích ${fmt(g.ML.suc_bich)} kN, K = ${K(g.ML.K)}.`),
+        el("h3", {}, "Khai thác (SLS)"), table(["Trường hợp", "Điểm neo", "Dọc bến Tx (kN)", "Ngang bến Ny (kN)", "Đứng Vz (kN)", "Hợp lực (kN)"], g.ML.SLS.map((x) => [x.case, x.point, x.tx, x.ny, x.vz, Math.hypot(x.tx, x.ny, x.vz)])),
+        el("h3", {}, "Cực hạn (ULS), tại một bích"), el("p", {}, `Đặt lần lượt vào ${g.ML.vi_tri.length} bích, hai chiều dọc bến, thành ${g.ML.ULS.length} trường hợp.`), table(["Trường hợp", "Dọc bến Tx (kN)", "Ngang bến Ny (kN)", "Đứng Vz (kN)", "Hợp lực (kN)"], c.mooring_uls.map((x) => [x.point, x.tx, x.ny, x.vz, Math.hypot(x.tx, x.ny, x.vz)]))]],
+      ["Bản thân", () => [table(["Thành phần", "Tổng (kN)"], [...Object.entries(g.SW.tong_kN), ["Tổng, chưa kể cọc và hà bám", g.SW.tong_chung_kN]])]],
+      ["Hàng hóa", () => [table(["Sơ đồ", "Số ô tải", "Tổng (kN)"], g.LL.map((p) => [p.ten, p.o_tai.length, p.tong_kN]))]],
+      ["Cần trục", () => [el("p", {}, `Quét ${g.CR.vi_tri_quet.length} vị trí. ${g.CR.canh_bao.join(" ")}`), table(["Trạng thái", "Ray biển (kN mỗi bánh)", "Ray bờ (kN mỗi bánh)"], [["Khai thác", g.CR.khai_thac.bien, g.CR.khai_thac.bo], ["Bão", g.CR.bao.bien, g.CR.bao.bo], ["Tựa thường xuyên", g.CR.QP_banh, g.CR.QP_banh]])]],
+      ["Gió và dòng chảy", () => [table(["Tải", "Trạng thái", "Lên mặt dài", "Lên mặt ngắn", "Đơn vị"], Object.keys(names).map((k) => ["Gió", names[k], g.WI[k].tong_len_mat_dai, g.WI[k].tong_len_mat_ngan, "kN"])),
+        el("h3", {}, "Dòng chảy (kN/m)"), table(["Cấu kiện", "Theo X, dọc bến", "Theo Y, ngang bến"], [["Cọc", g.CU.coc_x, g.CU.coc_y], ["Dầm", g.CU.dam_x, g.CU.dam_y]])]],
+      ["Sóng", () => [el("h3", {}, "Lên một cọc"), table(["Trạng thái", "H (m)", "T (s)", "L (m)", "Tổng lực (kN)"], Object.keys(names).map((k) => [names[k], w[k].H, w[k].T, w[k].L, w[k].luc_mot_coc])), el("p", {}, "Sóng lên dầm và bản xem ở thẻ Số liệu, trang Điều kiện tự nhiên.")]],
+      ["Áp lực đất", () => g.EP.co ? [el("p", {}, `Coulomb, Ka = ${fmt(g.EP.Ka)}. Đất và nước ${fmt(-g.EP.thuong_xuyen.Fy)} kN/m, hoạt tải sau tường ${fmt(-g.EP.hoat_tai.Fy)} kN/m, đẩy ra biển.`), table(["Z (mCD)", "Đất (kPa)", "Nước (kPa)", "Hoạt tải (kPa)"], pick(g.EP.phan_bo, "z", "dat", "nuoc", "hoat_tai"))]
+        : [el("p", {}, "Bến không có tường chắn đất nên không có áp lực đất. Nếu có, chọn Có ở thẻ Số liệu, trang Áp lực đất.")]],
+    ];
+    return [pages("load", list.map((x) => x[0]), (i) => [el("h2", {}, list[i][0]), ...list[i][1]()])];
+  },
+  combo(g) {
+    const loads = ["SW", "LL", "BL", "ML", "CR", "WA", "WI", "CU", "TM", ...(project.so_lieu.v.dat_tuong === "Có" ? ["EP", "ES"] : [])];
+    return [el("p", {}, "SW bản thân, LL hàng hóa, BL va, ML neo, CR cần trục, WA sóng, WI gió, CU dòng chảy, TM nhiệt độ, EP áp lực đất và nước, ES hoạt tải sau tường. File Excel kết quả có bảng tổ hợp theo tên cột của SAP2000."),
+      table(["Tổ hợp", ...loads, "Trùng với"], g.to_hop.map((x) => [x.ten, ...loads.map((k) => x.he_so[k] ?? null), x.trung_voi]))];
+  },
+  rc(g, run) {
+    const x = run.results.rcdesign, log = run.log.rcdesign || {}, again = el("button", { className: "quiet", onclick: () => busy(again, "Đang gọi lại app…", compute) }, "Gọi lại");
+    const own = () => [el("h2", {}, "Kiểm tra cốt thép"), el("p", {}, g.nguon === "SAP2000" ? "Nội lực lấy từ kết quả SAP2000 đã nạp." : "Nội lực lấy từ sheet 15 của file số liệu, vì chưa nạp kết quả SAP2000."),
+    table(["Vị trí", "Dầm", "Thớ", "Thép", "M (kNm)", "V (kN)", "As cần", "As đặt", "K uốn", "wk (mm)", "K nứt", "K cắt"], pick(g.tiet_dien, "vi_tri", "dam", "tho", "thep", "M", "V", "As_req", "As", "K_uon", "wk", "K_nut", "K_cat"))];
+    const compare = () => {
+      if (!x) return [el("h2", {}, "Đối chiếu rcdesign"), el("div", { className: "alert" }, el("p", {}, `Chưa có kết quả từ app rcdesign. ${log.ghi_chu || ""}`), again)];
+      const mark = (k) => k === null || k === undefined ? "không cần" : el("span", { className: k < 1 ? "s-bad" : "" }, ratio(k));
+      const low = (k) => typeof k === "number" && k < 1, name = (r) => `${r.vi_tri}, thớ ${r.tho.toLowerCase()}`;
+      const bad = x.tiet_dien.map((r) => [name(r), [low(r.K_thep) && "thép dọc", low(r.K_dai) && "đai", low(r.K_nut) && "nứt"].filter(Boolean)]).filter((b) => b[1].length), failed = x.tiet_dien.filter((r) => r.loi).length;
+      return [el("h2", {}, "Đối chiếu rcdesign"),
+        el("p", {}, `App rcdesign đã tính ${x.tiet_dien.length - failed} tiết diện${failed ? `, từ chối ${failed} tiết diện` : ""}. ${bad.length ? `Theo app này, ${bad.length} tiết diện chưa đạt:` : "Theo app này, mọi tiết diện đều đạt."}`),
+        el("ul", {}, ...bad.map(([n, why]) => el("li", {}, `${n}: ${why.join(", ")}`))),
+        el("p", {}, `${x.ghi_chu} Đai cần theo rcdesign thường lớn hơn khi lực cắt cao, vì app tính thanh chống 45°, còn bảng Kiểm tra cốt thép cho góc thay đổi theo EC2. Bảng này để đối chiếu, thẻ Tổng hợp vẫn dùng kết quả app tự tính.`),
+        table(["Vị trí", "As cần, app", "As cần, rcdesign", "As đặt (mm²)", "K thép", "Đai cần, app", "Đai cần, rcdesign", "Đai đặt (mm²)", "K đai", "wk, app (mm)", "wk, rcdesign", "K nứt"],
+          x.tiet_dien.map((r, i) => { const o = g.tiet_dien[i]; return r.loi ? [name(r), r.loi] : [name(r), Math.max(o.As_req, o.As_min), r.As_req, r.As, mark(r.K_thep), o.Asw_req, r.Asw_req, r.Asw, mark(r.K_dai), o.wk, r.wk, mark(r.K_nut)]; }))];
+    };
+    return [pages("rc", ["Kiểm tra cốt thép", "Đối chiếu rcdesign"], (i) => [el("div", { className: "wrap" }, ...[own, compare][i]())])];
+  },
+  pile(g, run) {
+    const pts = g.loi.bieu_do.diem, W = 600, H = 360, mx = Math.max(...pts.map((p) => p[1]), ...g.loi.kiem_tra.map((x) => x.M)) * 1.1, lo = Math.min(...pts.map((p) => p[0])), hi = Math.max(...pts.map((p) => p[0]));
+    const X = (m) => 60 + m / mx * (W - 80), Y = (n) => 20 + (hi - n) / (hi - lo) * (H - 50);
+    const c = svg("svg", { viewBox: `0 0 ${W} ${H}`, class: "chart", role: "img", "aria-label": "Biểu đồ P–M của lõi đầu cọc" }, svg("line", { x1: 60, x2: 60, y1: 20, y2: H - 30, class: "axis" }), svg("line", { x1: 60, x2: W - 20, y1: Y(0), y2: Y(0), class: "axis" }),
+      svg("polyline", { points: pts.map((p) => X(p[1]) + "," + Y(p[0])).join(" "), class: "curve" }), ...g.loi.kiem_tra.map((x) => svg("circle", { cx: X(x.M), cy: Y(x.N), r: 4, class: "pt" })));
+    for (const [x, y, t] of [[4, 24, fmt(Math.round(hi))], [4, Y(0) + 4, "0 kN"], [4, H - 32, fmt(Math.round(lo))], [W - 130, H - 8, `M đến ${fmt(Math.round(mx))} kNm`]]) { const l = svg("text", { x, y }); l.textContent = t; c.append(l); }
+    return [el("h3", {}, "Chiều dài tính toán"), table(["Hàng", "T (m)", "zf (m)", "Lu (m)", "Giới hạn ngang (mm)"], pick(run.results.S3.hang, "hang", "T", "zf", "Lu", "gioi_han_ngang")),
+      el("h3", {}, "Theo vật liệu"), table(["Hàng", "Nhóm", "N (kN)", "Cho phép", "K nén", "M (kNm)", "Cho phép", "K uốn"], pick(g.vat_lieu, "hang", "nhom", "N", "N_cho_phep", "K_nen", "M", "M_cho_phep", "K_uon")),
+      el("h3", {}, "Theo đất nền"), table(["Hố khoan", "Nhóm", "Mũi (mCD)", "Lớp", "N nén", "R nén", "K nén", "N nhổ", "R nhổ", "K nhổ"], pick(g.dat_nen, "ho_khoan", "nhom", "mui", "lop_mui", "N_nen", "R_nen", "K_nen", "N_nho", "R_nho", "K_nho")),
+      el("h3", {}, `Lõi đầu cọc ${g.loi.bieu_do.thep}`), el("p", {}, "Chấm đỏ là N và M trị bao, không xảy ra cùng lúc, nên điểm nằm ngoài đường cong chưa có nghĩa là không đạt. Cần cặp N–M từ SAP2000."), c];
+  },
+  sap(g, run) {
+    const s7 = run.results.S7 || {}, real = s7.nguon === "SAP2000";
+    const names = ["Chạy trên máy SAP2000", "Làm bằng tay", "Mô hình", ...(real ? ["Kiểm cân bằng"] : [])];
+    const top = [el("p", {}, "Nội lực đang dùng: ", state(run.log.S7.trang_thai), " " + run.log.S7.ghi_chu),
+      ...(project.so_lieu.sap ? [clearSap()] : [])];
+    return [...top, pages("sap", names, (i) => [remote, byHand, () => about(g), () => [table(["Trường hợp", "Phương", "Tổng tải (kN)", "Phản lực (kN)"], pick(s7.balance, "truong_hop", "phuong", "tai", "phan_luc")), ...s7.notes.map((x) => el("p", {}, x))]][i]())];
+  },
+  step: (log) => [table(["Bước", "Tên", "Trạng thái", "Ghi chú"], Object.entries(log).map(([k, x]) => [k, x.ten, state(x.trang_thai), (x.dung_lai ? "Dùng lại kết quả cũ, đầu vào không đổi. " : "") + (x.ghi_chu || "")]))],
+};
+
+// ---- SAP2000
+function clearSap() {
+  const b = el("button", { className: "quiet", onclick: () => busy(b, "Đang bỏ kết quả…", async () => { await json(`/projects/${project.id}/sap/clear`, { method: "POST", body: new FormData() }); await compute(); }) }, "Bỏ kết quả SAP2000");
+  return el("p", {}, b);
+}
+const about = (g) => [el("p", {}, `Mô hình có ${fmt(g.so_nut)} nút, ${fmt(g.so_thanh)} thanh, ${fmt(g.so_vo)} phần tử vỏ, ${fmt(g.so_truong_hop)} trường hợp tải và ${fmt(g.so_to_hop)} tổ hợp. ${project.so_lieu.v.xu_ly_xien === "Đúng độ xiên" ? "Cọc xiên dựng đúng độ xiên." : "Cọc xiên đang được coi là cọc thẳng."}`),
+  el("h3", {}, "Tổng tải từng trường hợp (kN)"), table(["Trường hợp", "Fx", "Fy", "Fz"], pick(g.tong_tai, "truong_hop", "Fx", "Fy", "Fz"))];
+
+function byHand() {
+  const file = el("input", { type: "file", accept: ".xlsx" });
+  file.onchange = () => { const f = file.files[0], d = new FormData(); file.value = ""; if (!f) return; d.append("file", f);
+    busy(null, "Đang đọc kết quả SAP2000, có thể mất vài chục giây…", async () => { await json(`/projects/${project.id}/sap`, { method: "POST", body: d }); tab = "sum"; await compute(); say("Đã nạp kết quả SAP2000 và tính lại."); }); };
+  const down = el("button", { onclick: () => busy(down, "Đang dựng file…", () => save(`/projects/${project.id}/model.s2k`, `mo-hinh-v${project.phien_ban}.s2k`)) }, "Tải mô hình .s2k");
+  return [el("p", {}, "Dùng khi máy SAP2000 không nối được với app."), el("div", { className: "row" }, down, el("label", { className: "button" }, "Nạp kết quả Excel", file)), el("h3", {}, "Cách làm"), steps(
+    "Trong SAP2000 chọn File, Import, SAP2000 .s2k Text File, mở file vừa tải. Đọc bảng thông báo, không được có lỗi.",
+    "Góc dưới bên phải chọn đơn vị KN, m, C. Chạy Analyze.",
+    "Chọn Display, Show Tables. Đánh dấu Joint Displacements, Base Reactions và Element Forces - Frames.",
+    "Ở Select Load Cases và Load Combos chọn SW, LL1, BL01A, BAO-SLS, BAO-ULS-B, BAO-ULS-C, QP. Kết quả để dạng Envelopes.",
+    "Chọn File, Export All Tables, To Excel, lưu .xlsx rồi nạp lại ở đây.")];
+}
+const steps = (...rows) => el("ol", {}, ...rows.map((x) => el("li", {}, ...[x].flat())));
+const code = (x) => el("code", {}, x);
+const when = (t) => t ? new Date(t).toLocaleString("vi-VN") : "Chưa nối lần nào";
+
+// Gửi mô hình sang máy có SAP2000 và theo dõi. Hỏi lại mỗi 5 giây khi trang này còn mở
+function remote() {
+  const box = el("div", {}, el("p", {}, "Đang tải…")), pid = project.id, url = `/projects/${pid}/job`;
+  const refresh = async () => {
+    clearTimeout(timer);
+    let j, ms;
+    try { [j, ms] = await Promise.all([json(url), json("/machines")]); }
+    catch (e) { box.replaceChildren(el("p", { className: "s-bad" }, `Chưa xem được trạng thái: ${e.message}`)); if (box.isConnected) timer = setTimeout(refresh, 5000); return; }
+    if (!box.isConnected || project.id !== pid) return;
+    const live = j && ["Đang chờ", "Đang chạy"].includes(j.trang_thai), online = ms.filter((m) => m.truc_tuyen);
+    if (box.dataset.live && j && j.trang_thai === "Xong") {
+      delete box.dataset.live;
+      return busy(null, "Đã có kết quả SAP2000, đang mở…", async () => { tab = "sum"; await load(pid); if (!project.lan_chay) await compute(); say("Đã cập nhật hồ sơ bằng kết quả SAP2000."); });
+    }
+    if (live) box.dataset.live = "1"; else delete box.dataset.live;
+    const post = (path, text) => (e) => busy(e.target, text, async () => { await json(path, { method: "POST", headers: { "content-type": "application/json" } , body: "{}" }); await refresh(); });
+    box.replaceChildren(
+      el("p", {}, online.length ? `Máy đang trực tuyến: ${online.map((m) => m.ten).join(", ")}.` : ms.length ? "Chưa có máy nào trực tuyến. Mở chay.bat trên máy SAP2000; việc gửi đi sẽ chờ đến khi máy đó nối lại." : "Chưa có máy SAP2000 nào. Bấm Máy và hướng dẫn kết nối để thêm máy."),
+      el("div", { className: "row" }, live ? el("button", { className: "quiet", onclick: post(url + "/cancel", "Đang hủy…") }, "Hủy lần chạy này") : el("button", { disabled: !ms.length, onclick: post(url, "Đang gửi…") }, "Gửi sang máy SAP2000"),
+        el("button", { className: "quiet", onclick: openMachines }, "Máy và hướng dẫn kết nối")),
+      ...(j ? [el("h3", {}, "Lần chạy gần nhất"), table(["Trạng thái", "Nội dung", "Máy", "Gửi lúc", "Xong lúc"], [[state(j.trang_thai), j.noi_dung, j.may, when(j.tao), j.xong ? when(j.xong) : ""]])] : []));
+    timer = setTimeout(refresh, 5000);
+  };
+  queueMicrotask(refresh);
+  return [box];
+}
+
+function openMachines() { show("sapbox"); say(""); $("sapview").replaceChildren(pages("link", ["Các máy đã nối", "Hướng dẫn kết nối", "Khi gặp lỗi"], (i) => [machineList, guide, trouble][i]())); }
+
+function machineList() {
+  const box = el("div", {}, el("p", {}, "Đang tải…")), name = el("input", { id: "mname", maxLength: 100, required: true, placeholder: "Ví dụ: Máy phòng kết cấu" }), fresh = el("div", {});
+  const refresh = async () => {
+    clearTimeout(timer);
+    try {
+      const ms = await json("/machines");
+      if (!box.isConnected) return;
+      box.replaceChildren(ms.length ? table(["Tên máy", "Trạng thái", "Lần cuối", "Thông tin", ""], ms.map((m) => [m.ten, state(m.truc_tuyen ? "Trực tuyến" : "Ngoại tuyến"), when(m.lan_cuoi), m.thong_tin,
+        el("button", { className: "quiet", onclick: (e) => { if (e.target.dataset.sure) busy(e.target, "Đang bỏ…", async () => { await json(`/machines/${m.id}/remove`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" }); await refresh(); }); else { e.target.dataset.sure = "1"; e.target.textContent = "Bấm lần nữa để bỏ"; clearTimeout(timer); } } }, "Bỏ máy")])) : el("p", {}, "Chưa có máy nào."));
+    } catch (e) { box.replaceChildren(el("p", { className: "s-bad" }, e.message)); }
+    timer = setTimeout(refresh, 10000);
+  };
+  const form = el("form", { onsubmit: (e) => { e.preventDefault(); const b = form.querySelector("button"); busy(b, "Đang tạo khóa…", async () => {
+    const m = await json("/machines", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ten: name.value }) });
+    const copy = el("button", { type: "button", className: "quiet", onclick: async () => { try { await navigator.clipboard.writeText(m.khoa); copy.textContent = "Đã chép"; } catch { say("Trình duyệt không cho chép. Hãy chọn dòng khóa và bấm Ctrl+C.", true); } } }, "Chép khóa");
+    fresh.replaceChildren(el("div", { className: "alert note" }, el("p", {}, `Khóa của máy "${m.ten}". Khóa chỉ hiện một lần này, hãy dán ngay vào cai-dat.bat trên máy SAP2000:`), el("p", {}, code(m.khoa)), copy));
+    name.value = ""; await refresh(); }); } },
+    el("label", { htmlFor: "mname" }, "Tên máy"), el("div", { className: "row" }, el("div", { className: "grow" }, name), el("button", {}, "Thêm máy")));
+  queueMicrotask(refresh);
+  return [box, el("h3", {}, "Thêm máy"), form, fresh];
+}
+
+function kitButton() { const b = el("button", { onclick: () => busy(b, "Đang tải…", () => save("/machines/kit", "sap-may-sap2000.zip")) }, "Tải chương trình nối máy"); return b; }
+
+function guide() {
+  return [
+    el("p", {}, "Máy có SAP2000 có thể ở bất kỳ đâu, chỉ cần có Internet. Máy này tự hỏi app xem có việc không, nên không phải mở cổng, không cần IP cố định, không cần VPN."),
+    el("p", {}, "Các máy khác chỉ dùng trình duyệt để mở app, không cần cài gì. Ba app berthing, mooringloads và rcdesign do máy chủ gọi, không phụ thuộc máy của anh/chị."),
+    el("div", { className: "alert" }, el("p", {}, "Phần tự điều khiển SAP2000 viết theo tài liệu của CSI nhưng chưa được thử trên SAP2000 thật, vì chưa có bản quyền. Lần chạy đầu hãy mở file .sdb để kiểm tra lại mô hình.")),
+    el("h3", {}, "1. Chuẩn bị máy Windows"), steps(
+      "Windows 10 hoặc 11 bản 64-bit, RAM từ 16 GB, còn trống khoảng 20 GB.",
+      "Cài SAP2000 và kích hoạt bản quyền ngay trong SAP2000 trên máy đó. Không nhập mã kích hoạt vào app này và không gửi qua chat.",
+      "Mở SAP2000 một lần bằng cách bấm chuột phải, chọn Run as administrator, rồi đóng lại, để Windows ghi nhận phần điều khiển từ chương trình khác.",
+      ["Cài Python 3.12 bản 64-bit. Mở PowerShell và chạy: ", code("winget install -e --id Python.Python.3.12")]),
+    el("h3", {}, "2. Cài chương trình nối"), el("p", {}, kitButton()), steps(
+      ["Giải nén file zip vào một thư mục cố định trên máy SAP2000, ví dụ ", code("C:\\sap-may-sap2000"), "."],
+      "Trong app, mở trang Các máy đã nối, đặt tên máy và bấm Thêm máy. App hiện khóa một lần duy nhất.",
+      ["Trên máy SAP2000, mở ", code("cai-dat.bat"), ". Nhập địa chỉ app là ", code(direct.replace(/\/api$/, "") || location.origin), " rồi dán khóa. Màn hình không hiện chữ khi dán, đó là bình thường."],
+      ["Mở ", code("kiem-tra.bat"), ". Chương trình thử nối app rồi mở SAP2000. Kết quả đúng là dòng \"Máy đã sẵn sàng\"."]),
+    el("h3", {}, "3. Chạy hằng ngày"), steps(
+      ["Mở ", code("chay.bat"), " và giữ cửa sổ đó. Trang Các máy đã nối sẽ hiện Trực tuyến."],
+      "Trên máy bất kỳ, mở hồ sơ, bấm Tính, vào thẻ SAP2000 và bấm Gửi sang máy SAP2000.",
+      "Máy SAP2000 tự nhập mô hình, chạy phân tích, đọc nội lực và gửi về. App kiểm cân bằng tải rồi tính lại cốt thép, cọc và chuyển vị.",
+      ["Mô hình .sdb được giữ ở ", code("Documents\\sap-mo-hinh"), " trên máy SAP2000 để kỹ sư mở xem."],
+      "Trong lúc chạy, không đăng xuất Windows và tắt chế độ ngủ của máy. Khóa màn hình thì được."),
+    el("h3", {}, "4. Bản quyền và an toàn"), steps(
+      "Chỉ kỹ sư đứng tên bản quyền nên gửi việc sang SAP2000. Muốn nhiều người cùng dùng qua một máy, hãy hỏi CSI bằng văn bản trước.",
+      "Khóa của máy chỉ lấy được mô hình và gửi kết quả, không mở được hồ sơ. Nghi bị lộ thì bấm Bỏ máy và tạo khóa mới.",
+      "Mỗi máy chạy một việc mỗi lúc. Các việc gửi sau sẽ chờ."),
+  ];
+}
+const trouble = () => [table(["Hiện tượng", "Cách xử lý"], [
+  ["Máy hiện Ngoại tuyến", "Mở chay.bat và xem dòng cuối. Nếu báo không gọi được app, thử mở địa chỉ app bằng trình duyệt trên chính máy đó."],
+  ["Khóa của máy không đúng hoặc đã bị bỏ", "Tạo khóa mới ở trang Các máy đã nối rồi chạy lại cai-dat.bat."],
+  ["Không thấy SAP2000 trên máy này", "Mở SAP2000 một lần bằng Run as administrator, đóng lại, chạy lại kiem-tra.bat. Python phải là bản 64-bit."],
+  ["SAP2000 báo lỗi khi khởi động", "Mở SAP2000 bằng tay. Nếu không mở được thì bản quyền chưa kích hoạt hoặc đang được dùng ở máy khác."],
+  ["SAP2000 nhập file .s2k không đủ", "Mở file .s2k trong Documents\\sap-mo-hinh bằng File, Import, đọc bảng thông báo và gửi ảnh cho người phát triển."],
+  ["Đứng lâu ở SAP2000 đang phân tích", "Xem màn hình máy SAP2000 có hộp thoại đang chờ bấm không."],
+  ["Không cân bằng", "Mô hình nhập thiếu tải hoặc sai đơn vị. Không dùng kết quả này; gửi ảnh cho người phát triển."],
+  ["Mất liên lạc quá 10 phút", "Máy đã ngủ, tắt hoặc mất mạng. Nếu cửa sổ chay.bat vẫn chạy thì cứ chờ, kết quả sẽ tự về. Nếu đã đóng thì mở lại rồi gửi lại."],
+])];
+
+function upload(input, path) {
+  input.onchange = () => {
+    const f = input.files[0];
+    if (!f) return;
+    const body = new FormData();
+    body.append("file", f);
+    input.value = "";
+    busy(null, "Đang đọc file…", async () => { open(await json(path(), { method: "POST", body })); say("Đã nạp số liệu, đang tính…"); await compute(); say("Đã nạp số liệu và tính xong."); });
+  };
+}
+upload($("file"), () => "/projects");
+upload($("refile"), () => `/projects/${project.id}/upload`);
+$("login").onsubmit = (e) => { e.preventDefault(); token = $("token").value.trim(); $("token").value = ""; busy(null, "Đang kiểm tra…", async () => { await home(); sessionStorage.setItem("saap", token); }); };
+$("logout").onclick = () => { token = ""; sessionStorage.removeItem("saap"); show("login"); say(""); };
+$("template").onclick = (e) => busy(e.target, "Đang tải…", () => save("/template", "Mau-so-lieu-dau-vao.xlsx"));
+$("machines").onclick = openMachines;
+$("sapback").onclick = () => busy(null, "Đang tải…", home);
+$("back").onclick = () => busy(null, "Đang tải…", home);
+$("run").onclick = (e) => busy(e.target, "Đang tính…", async () => { tab = "sum"; open(await json(`/projects/${project.id}/run`, { method: "POST" })); });
+$("export").onclick = (e) => busy(e.target, "Đang xuất…", () => save(`/projects/${project.id}/export`, `ket-qua-v${project.phien_ban}.xlsx`));
+busy(null, "Đang tải…", async () => {
+  // Máy chủ chạy không có mã (thử trên máy cá nhân) thì vào thẳng danh sách
+  await hello();
+  if (token || !needToken) await home(); else show("login");
+});
