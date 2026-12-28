@@ -236,8 +236,6 @@ const TABLES = {
   layers: ["Địa tầng", [["Hố", "bh"], ["Lớp", "layer"], ["Đáy lớp (mCD)", "bottom"]]],
   strips: ["Dải tải ngang bến", [["Dải", "name"], ["Y đầu (m)", "y0"], ["Y cuối (m)", "y1"], ["q (kN/m²)", "q"]]],
   patterns: ["Sơ đồ xếp tải", [["Sơ đồ", "name"], ["Dọc bến", "along"], ["Ngang bến", "across"]]],
-  beam_forces: ["Nội lực và thép dầm", [["Vị trí", "where"], ["Dầm", "section"], ["Thớ căng", "face"], ["M ULS (kNm)", "m_uls"], ["M QP (kNm)", "m_qp"], ["V ULS (kN)", "v_uls"], ["Thép", (r) => `${fmt(r.n_bars)}D${fmt(r.dia)}`], ["Đai", (r) => `${fmt(r.legs)} nhánh, bước ${fmt(r.s_link)} mm`]]],
-  pile_forces: ["Lực cọc", [["Hàng", "row"], ["Nhóm", "group"], ["Nén (kN)", "comp"], ["Nhổ (kN)", "tens"], ["M (kNm)", "m"]]],
 };
 function caseTable(key) {
   const c = project.so_lieu, loads = Object.keys(LOAD_NAMES);
@@ -245,8 +243,44 @@ function caseTable(key) {
   if (key === "gamma") return [el("h3", {}, "Hệ số cho từng loại tải"), table(["Tải", "γ ULS-B", "γ ULS-C", "ψ0", "ψ1", "ψ2"], loads.map((k) => [`${k}, ${LOAD_NAMES[k].toLowerCase()}`, ...["ULS-B", "ULS-C", "psi0", "psi1", "psi2"].map((f) => c.gamma[f][k] ?? null)])),
     el("p", {}, `Khi kiểm nhổ cọc, bản thân nhân ${fmt(c.gamma.NHO.SW)}.`)];
   if (key === "roles") return [el("h3", {}, "Vai trò của tải trong từng tổ hợp"), el("p", {}, "G là tải thường xuyên, C là tải chủ đạo, K là tải đi kèm (nhân ψ0). Hệ số cuối cùng xem ở thẻ Tổ hợp."), table(["Tổ hợp", ...loads], Object.entries(c.roles).map(([n, r]) => [n, ...loads.map((k) => r[k] ?? "")]))];
+  if (key === "ground") return [el("h3", {}, "Mặt đất tại từng hàng cọc"), el("p", {}, c.v.mai_nguon === "Mái dốc" ? `Đang lấy theo mái dốc 1:${fmt(c.v.mai_m)}. Cọc xiên tính tại chỗ cọc gặp mặt mái, không phải ở đầu cọc.` : "Đang lấy theo bảng hàng cọc. Bốn số ở trên chỉ là gợi ý suy từ hàng cọc đầu và cuối, chưa ảnh hưởng kết quả. Muốn dùng thì chọn Mái dốc ở dòng đầu rồi bấm Lưu và tính lại."),
+    table(["Hàng", "Trục", "Bảng hàng cọc (mCD)", "Đang dùng để tính (mCD)"], c.piles.map((p) => [p.row, p.axis, p.ground_table ?? p.ground, p.ground])), el("p", { className: "soft" }, "Hình mặt cắt ngang ở thẻ Mặt bằng.")];
   const [title, cols] = TABLES[key];
   return [el("h3", {}, title), c[key].length ? table(cols.map((x) => x[0]), c[key].map((r) => cols.map(([, k]) => typeof k === "function" ? k(r) : r[k]))) : el("p", {}, "Chưa nhập.")];
+}
+
+const label = (x, y, text, size, anchor = "start") => { const t = svg("text", { x, y, "text-anchor": anchor }); t.style.fontSize = `${size}px`; t.textContent = text; return t; };
+
+// Mặt cắt ngang, một đơn vị là 1 m theo cả hai phương. Trục đứng của SVG hướng xuống nên cao độ đổi dấu.
+function cross(m) {
+  const v = project.so_lieu.v, B = v.b_ben, top = v.z_mat, F = 1.15, [x0, x1] = [m.dat[0][0], m.dat[m.dat.length - 1][0]];
+  const low = Math.min(...m.coc.map((p) => p.z1), ...m.dat.map((p) => p[1])) - 1, W = x1 - x0, rows = [];
+  for (const p of [...m.coc].sort((a, b) => a.y1 - b.y1)) { const same = rows.find((r) => Math.abs(r.y - p.y1) < .3); same ? same.names.push(p.hang) : rows.push({ y: p.y1, names: [p.hang] }); }
+  const ends = [];                                         // hai nhãn sát nhau thì xuống dòng dưới
+  for (const r of rows) { r.text = r.names.join(", "); const half = r.text.length * F * .3 + .3; let k = ends.findIndex((e) => e <= r.y - half); if (k < 0) k = ends.length; ends[k] = r.y + half; r.line = k; }
+  const s = svg("svg", { viewBox: `${x0 - 9} ${-top - 7} ${W + 18} ${top - low + 9 + ends.length * 1.5}`, role: "img", "aria-label": "Mặt cắt ngang điển hình của bến", class: "cross" });
+  const line = (a, b, c, d, cls, extra) => s.append(svg("line", { x1: a, y1: -b, x2: c, y2: -d, class: cls, ...extra }));
+  const box = (x, z, w, h, cls) => s.append(svg("rect", { x, y: -z, width: w, height: h, class: cls }));
+  const sea = [[x0, v.hwl_tk], ...m.dat.map(([y, z]) => [y, Math.min(z, v.hwl_tk)]), [x1, v.hwl_tk]];
+  s.append(svg("polygon", { points: sea.map(([y, z]) => `${y},${-z}`).join(" "), class: "water" }));
+  s.append(svg("polygon", { points: [...m.dat, [x1, low], [x0, low]].map(([y, z]) => `${y},${-z}`).join(" "), class: "soil" }));
+  for (const p of m.coc) line(p.y0, p.z0, p.y1, p.z1, p.y0 === p.y1 ? "shaft" : "shaft lean", { "stroke-width": p.d });
+  box(0, top, B, m.dam_ngang, "cap");
+  for (const d of m.dam) if (d.b) box(d.y - d.b / 2, top, d.b, d.h, d.loai === "DCT" ? "girder crane" : "girder");
+  box(0, top, B, v.t_ban, "deck");
+  box(-1.2, top - v.dem_sau + v.dem_h / 2, 1.2, v.dem_h, "fender");
+  for (const [z, name] of [[v.hwl_tk, "Mực nước cao"], [v.lwl_tk, "Mực nước thấp"]]) { line(x0, z, x1, z, "level"); s.append(label(x0 - .4, -z + .4, fmt(z), F, "end"), label(x0 + .3, -z - .3, name, F * .76)); }
+  s.append(label(x1 + .4, -top + .4, fmt(top), F), label(x1 + .4, -m.dat[m.dat.length - 1][1] + .4, fmt(m.dat[m.dat.length - 1][1]), F), label(x0 - .4, -m.dat[0][1] + .4, fmt(m.dat[0][1]), F, "end"));
+  line(B, top, x1, top, "level");
+  // Kích thước giữa các trục
+  const zd = top + 2, marks = [0, ...m.dam.map((d) => d.y), B];
+  line(0, zd, B, zd, "dim");
+  marks.forEach((y, i) => { line(y, zd - .4, y, zd + .4, "dim"); if (i && y - marks[i - 1] > 1.2) s.append(label((y + marks[i - 1]) / 2, -zd - .4, fmt(y - marks[i - 1]), F * .9, "middle")); });
+  for (const d of m.dam) s.append(svg("circle", { cx: d.y, cy: -zd - 3, r: 1.1, class: "bubble" }), label(d.y, -zd - 2.6, d.ten, F, "middle"));
+  if (m.doc) { const a = m.dat.findIndex((p, i) => i && p[1] !== m.dat[i - 1][1]); if (a > 0) { const t = label((m.dat[a][0] + m.dat[a - 1][0]) / 2, -(m.dat[a][1] + m.dat[a - 1][1]) / 2 + 2.2, `Mái 1:${fmt(m.doc)}`, F * 1.2, "middle"); t.setAttribute("class", "halo"); s.append(t); } }
+  for (const r of rows) s.append(label(r.y, -low + 1.4 + r.line * 1.5, r.text, F, "middle"));
+  return [el("p", {}, `Hình vẽ đúng tỷ lệ, cao độ theo mCD, kích thước theo mét. Mặt đất lấy theo ${m.doc ? `mái dốc 1:${fmt(m.doc)}` : "bảng hàng cọc, nối thẳng giữa các hàng"} (đổi ở thẻ Số liệu, trang Mái dốc gầm bến). Cọc cam là cọc xiên trong mặt phẳng cắt. ${m.ho_khoan ? `Mũi cọc vẽ theo hố khoan ${m.ho_khoan}.` : ""}`), el("div", { className: "scroll" }, s),
+    table(["Hàng cọc", "Trục", "Đặt trên", "Y đầu cọc (m)", "Mặt đất đang dùng (mCD)", "Mặt đất ở bảng hàng cọc (mCD)", "Mũi cọc (mCD)"], m.coc.map((p) => [p.hang, p.truc, p.tren, p.y0, p.dat, p.dat_bang, p.z1]))];
 }
 
 const VIEW = {
@@ -298,13 +332,16 @@ const VIEW = {
     return [el("div", { className: "row tools" }, el("div", { className: "grow" }, search), el("label", { className: "check" }, doubt, "Chỉ hiện số cần xác nhận"), ...(edit ? [count, apply] : [el("span", { className: "soft" }, "Chỉ xem")])), box];
   },
   plan(g) {
-    const v = project.so_lieu.v, { l_pd: L, b_ben: B } = v;
-    const s = svg("svg", { viewBox: `-6 -8 ${L + 12} ${B + 16}`, role: "img", "aria-label": `Mặt bằng ${g.so_coc} cọc` }, svg("rect", { x: 0, y: 0, width: L, height: B, class: "slab" }));
+    const c = project.so_lieu, v = c.v, { l_pd: L, b_ben: B } = v, size = Math.max(2, L / 75);
+    const names = c.axes.map((a) => { const rows = c.piles.filter((p) => p.axis === a.name).map((p) => p.row); return [a.y, rows.length === 1 && rows[0] === a.name ? a.name : `${a.name}: ${rows.join(", ") || "không có cọc"}`]; });
+    const left = Math.max(...names.map((n) => n[1].length)) * size * .56 + 3;
+    const s = svg("svg", { viewBox: `${-left} ${-2.5 * size} ${L + left + 3} ${B + 5 * size}`, role: "img", "aria-label": `Mặt bằng ${g.so_coc} cọc` }, svg("rect", { x: 0, y: 0, width: L, height: B, class: "slab" }));
     for (const d of g.dam) s.append(svg("line", { x1: d.x0, x2: d.x1, y1: d.y0, y2: d.y1, class: d.loai === "DCT" ? "rail" : "beam" }));
-    for (const c of g.coc) s.append(svg("circle", { cx: c.x, cy: c.y, r: .55, class: c.xien_goc ? "raked" : "pile" }));
-    const a = svg("text", { x: 0, y: -3 }), b = svg("text", { x: 0, y: B + 5 });
-    a.textContent = "Phía biển"; b.textContent = "Phía bờ"; s.append(a, b);
-    return [el("p", {}, `${g.so_coc} cọc, ${g.dem_va.length} đệm va, ${g.bich_neo.length} bích neo. Đường đỏ là dầm cần trục. Chấm cam là cọc xiên, mô hình ${v.xu_ly_xien === "Đúng độ xiên" ? "dựng đúng độ xiên" : "đang coi là cọc thẳng (đổi ở thẻ Số liệu, trang Bố trí cọc)"}.`), el("div", { className: "scroll" }, s),
+    for (const p of g.coc) s.append(svg("circle", { cx: p.x, cy: p.y, r: .55, class: p.xien_goc ? "raked" : "pile" }, svg("title", {}, `Hàng ${p.hang}, khung ${p.khung}`)));
+    for (const [y, t] of names) s.append(label(-1.5, y + size * .35, t, size, "end"));
+    s.append(label(0, -size, "Phía biển", size), label(0, B + 1.6 * size, "Phía bờ", size));
+    return [el("h3", {}, "Mặt bằng cọc"), el("p", {}, `${g.so_coc} cọc, ${g.dem_va.length} đệm va, ${g.bich_neo.length} bích neo. Đường đỏ là dầm cần trục. Chấm cam là cọc xiên, mô hình ${v.xu_ly_xien === "Đúng độ xiên" ? "dựng đúng độ xiên" : "đang coi là cọc thẳng (đổi ở thẻ Số liệu, trang Bố trí cọc)"}. Bên trái là tên trục và ký hiệu các hàng cọc trên trục đó.`), el("div", { className: "scroll" }, s),
+      el("h3", {}, "Mặt cắt ngang điển hình"), ...(g.mat_cat ? cross(g.mat_cat) : [el("p", {}, "Bấm Tính để vẽ mặt cắt ngang.")]),
       el("h3", {}, "Khối lượng bê tông (m³)"), table(["Phần", "Thể tích"], Object.entries(g.the_tich_be_tong))];
   },
   load(g, run) {
