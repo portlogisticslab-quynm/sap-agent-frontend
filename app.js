@@ -239,7 +239,7 @@ const VIEW = {
         ["TM, nhiệt độ", g.TM.tang, "°C", `Giảm ${fmt(Math.abs(g.TM.giam))} °C`], ["EP, áp lực đất", g.EP.co ? -g.EP.thuong_xuyen.Fy : null, "kN/m", g.EP.co ? "Đất và nước, đẩy ra biển" : "Bến không có tường chắn đất"]])]],
       ["Va tàu", () => [source("nguon_va", "Phản lực đệm (kN)", [v.dem_r, `${v.dem_loai}, hấp thụ ${fmt(v.dem_ead)} kNm`], b && [top?.R ?? null, `${top ? `${top.hang} ${top.ten}, hấp thụ ${fmt(top.E)} kNm` : "Không tìm được đệm"}. Năng lượng cần ${fmt(b.E_can)} kNm. ${b.ghi_chu}`], run.log.berthing),
         el("h3", {}, "Năng lượng va theo từng tàu"), el("p", {}, `Đệm đang dùng: ${g.BL.dem}, hấp thụ ${fmt(g.BL.hap_thu)} kNm.`), table(["DWT", "EC (kNm)", "EC × FS (kNm)", "K", "Lực va lên bến (kN)", "Ma sát dọc bến (kN)"], pick(g.BL.tau, "dwt", "EC", "EA", "K").map((x) => [...x, g.BL.R, g.BL.ma_sat])), el("p", { className: "soft" }, "Lực va lấy bằng phản lực đặc trưng của đệm, nên giống nhau cho mọi tàu."),
-        ...(b ? [el("h3", {}, "Năng lượng va theo berthing, PIANC 2024"), table(["DWT", "EC (kNm)", "Ce", "Cm", "γE", "Năng lượng thiết kế (kNm)", "K với đệm hồ sơ"], pick(b.tau, "dwt", "EC", "Ce", "Cm", "gamma_E", "EA", "K")),
+        ...(b ? [el("h3", {}, "Năng lượng va theo berthing, PIANC 2024"), table(["DWT", "EC (kNm)", "Ce", "Cm", "Hệ số dùng", "γE của PIANC", "Năng lượng thiết kế (kNm)", "K với đệm hồ sơ"], pick(b.tau, "dwt", "EC", "Ce", "Cm", "gamma_E", "gamma_E_PIANC", "EA", "K")),
           el("h3", {}, "Các đệm berthing đề xuất"), table(["Hãng", "Loại", "Hấp thụ (kNm)", "Phản lực (kN)"], pick(b.dem, "hang", "ten", "E", "R"))] : []),
         el("h3", {}, "Lực đặt lên mô hình"), el("p", {}, `Đặt ở cao độ ${fmt(g.BL.z)} mCD. Mỗi trường hợp là một đệm chịu va, ma sát dọc bến theo hai chiều.`), table(["Trường hợp", "X (m)", "Fx (kN)", "Fy (kN)", "Mx (kNm)", "My (kNm)"], pick(g.BL.truong_hop, "ten", "x", "Fx", "Fy", "Mx", "My"))]],
       ["Neo tàu", () => [source("nguon_neo", "Lực lớn nhất lên một bích (kN)", [big, "Bảng lực neo khai thác trong file số liệu"], m && [m.bat_loi.Smax, `Gió ${m.bat_loi.theta_w}°, dòng chảy ${m.bat_loi.theta_c}°. ${m.ghi_chu}`], run.log.mooring),
@@ -250,8 +250,12 @@ const VIEW = {
       ["Hàng hóa", () => [table(["Sơ đồ", "Số ô tải", "Tổng (kN)"], g.LL.map((p) => [p.ten, p.o_tai.length, p.tong_kN]))]],
       ["Cần trục", () => [el("p", {}, `Quét ${g.CR.vi_tri_quet.length} vị trí. ${g.CR.canh_bao.join(" ")}`), table(["Trạng thái", "Ray biển (kN mỗi bánh)", "Ray bờ (kN mỗi bánh)"], [["Khai thác", g.CR.khai_thac.bien, g.CR.khai_thac.bo], ["Bão", g.CR.bao.bien, g.CR.bao.bo], ["Tựa thường xuyên", g.CR.QP_banh, g.CR.QP_banh]])]],
       ["Gió và dòng chảy", () => [table(["Tải", "Trạng thái", "Lên mặt dài", "Lên mặt ngắn", "Đơn vị"], Object.keys(names).map((k) => ["Gió", names[k], g.WI[k].tong_len_mat_dai, g.WI[k].tong_len_mat_ngan, "kN"])),
-        el("h3", {}, "Dòng chảy (kN/m)"), table(["Cấu kiện", "Theo X, dọc bến", "Theo Y, ngang bến"], [["Cọc", g.CU.coc_x, g.CU.coc_y], ["Dầm", g.CU.dam_x, g.CU.dam_y]])]],
-      ["Sóng", () => [el("h3", {}, "Lên một cọc"), table(["Trạng thái", "H (m)", "T (s)", "L (m)", "Tổng lực (kN)"], Object.keys(names).map((k) => [names[k], w[k].H, w[k].T, w[k].L, w[k].luc_mot_coc])), el("p", {}, "Sóng lên dầm và bản xem ở thẻ Số liệu, trang Điều kiện tự nhiên.")]],
+        el("h3", {}, "Dòng chảy (kN/m)"), table(["Cấu kiện", "Theo X, dọc bến", "Theo Y, ngang bến"], [["Cọc đứng riêng", g.CU.coc_x, g.CU.coc_y], ["Dầm", g.CU.dam_x, g.CU.dam_y]]),
+        ...(g.CU.he_so ? [el("h3", {}, "Hệ số do các cọc che nhau"), el("p", {}, `Cách tính: ${g.CU.cach_nhom.toLowerCase()}. Lực lên từng cọc bằng lực lên cọc đứng riêng nhân hệ số của cọc đó. Đổi ở thẻ Số liệu, trang Điều kiện tự nhiên.`),
+          table(["Hướng dòng", "Trung bình", "Nhỏ nhất", "Lớn nhất"], [["Theo X, dọc bến", g.CU.he_so.x.tb, g.CU.he_so.x.min, g.CU.he_so.x.max], ["Theo Y, ngang bến", g.CU.he_so.y.tb, g.CU.he_so.y.min, g.CU.he_so.y.max]])] : [])]],
+      ["Sóng", () => [el("h3", {}, "Lên một cọc"), table(["Trạng thái", "H (m)", "T (s)", "L (m)", "Tổng lực (kN)"], Object.keys(names).map((k) => [names[k], w[k].H, w[k].T, w[k].L, w[k].luc_mot_coc])),
+        ...(w.cuc_han.dong_thoi ? [el("h3", {}, "Lên cả nhóm cọc"), el("p", {}, g.WA.lech_pha ? "Đỉnh sóng tới từng cọc ở thời điểm khác nhau. Mô hình quét 12 thời điểm trong một chu kỳ. Bảng cho tỉ số giữa tổng lực lớn nhất cùng lúc và tổng khi mọi cọc cùng đạt cực đại." : "Đang đặt lực cực đại lên mọi cọc cùng lúc, là cách thiên về an toàn."),
+          table(["Trạng thái", "Sóng theo X, dọc bến", "Sóng theo Y, ngang bến"], Object.keys(names).map((k) => [names[k], ratio(w[k].dong_thoi.x), ratio(w[k].dong_thoi.y)]))] : []), el("p", {}, "Sóng lên dầm và bản xem ở thẻ Số liệu, trang Điều kiện tự nhiên.")]],
       ["Áp lực đất", () => g.EP.co ? [el("p", {}, `Coulomb, Ka = ${fmt(g.EP.Ka)}. Đất và nước ${fmt(-g.EP.thuong_xuyen.Fy)} kN/m, hoạt tải sau tường ${fmt(-g.EP.hoat_tai.Fy)} kN/m, đẩy ra biển.`), table(["Z (mCD)", "Đất (kPa)", "Nước (kPa)", "Hoạt tải (kPa)"], pick(g.EP.phan_bo, "z", "dat", "nuoc", "hoat_tai"))]
         : [el("p", {}, "Bến không có tường chắn đất nên không có áp lực đất. Nếu có, chọn Có ở thẻ Số liệu, trang Áp lực đất.")]],
     ];
@@ -274,9 +278,9 @@ const VIEW = {
       return [el("h2", {}, "Đối chiếu rcdesign"),
         el("p", {}, `App rcdesign đã tính ${x.tiet_dien.length - failed} tiết diện${failed ? `, từ chối ${failed} tiết diện` : ""}. ${bad.length ? `Theo app này, ${bad.length} tiết diện chưa đạt:` : "Theo app này, mọi tiết diện đều đạt."}`),
         el("ul", {}, ...bad.map(([n, why]) => el("li", {}, `${n}: ${why.join(", ")}`))),
-        el("p", {}, `${x.ghi_chu} Đai cần theo rcdesign thường lớn hơn khi lực cắt cao, vì app tính thanh chống 45°, còn bảng Kiểm tra cốt thép cho góc thay đổi theo EC2. Bảng này để đối chiếu, thẻ Tổng hợp vẫn dùng kết quả app tự tính.`),
-        table(["Vị trí", "As cần, app", "As cần, rcdesign", "As đặt (mm²)", "K thép", "Đai cần, app", "Đai cần, rcdesign", "Đai đặt (mm²)", "K đai", "wk, app (mm)", "wk, rcdesign", "K nứt"],
-          x.tiet_dien.map((r, i) => { const o = g.tiet_dien[i]; return r.loi ? [name(r), r.loi] : [name(r), Math.max(o.As_req, o.As_min), r.As_req, r.As, mark(r.K_thep), o.Asw_req, r.Asw_req, r.Asw, mark(r.K_dai), o.wk, r.wk, mark(r.K_nut)]; }))];
+        el("p", {}, `${x.ghi_chu} Đai cần theo rcdesign thường lớn hơn khi lực cắt cao, vì app tính thanh chống 45°, còn bảng Kiểm tra cốt thép cho góc thay đổi theo EC2. ${project.so_lieu.v.nguon_thep === "rcdesign" ? "Thẻ Tổng hợp đang kết luận theo rcdesign." : "Thẻ Tổng hợp đang kết luận theo kết quả app tự tính."} Đổi ở thẻ Số liệu, trang Vật liệu.`),
+        table(["Vị trí", "As cần, app", "As cần, rcdesign", "As đặt (mm²)", "K thép", "Đai cần, app", "Đai cần, rcdesign", "Đai đặt (mm²)", "K đai", "Bước đai cần (mm)", "wk, app (mm)", "wk, rcdesign", "K nứt"],
+          x.tiet_dien.map((r, i) => { const o = g.tiet_dien[i]; return r.loi ? [name(r), r.loi] : [name(r), Math.max(o.As_req, o.As_min), r.As_req, r.As, mark(r.K_thep), o.Asw_req, r.Asw_req, r.Asw, mark(r.K_dai), r.buoc_dai_dat_K ?? null, o.wk, r.wk, mark(r.K_nut)]; }))];
     };
     return [pages("rc", ["Kiểm tra cốt thép", "Đối chiếu rcdesign"], (i) => [el("div", { className: "wrap" }, ...[own, compare][i]())])];
   },
