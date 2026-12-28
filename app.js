@@ -1,7 +1,8 @@
 "use strict";
 const $ = (id) => document.getElementById(id);
 const api = (window.SAAP_API || "") + "/api";
-let token = sessionStorage.getItem("saap") || "", project = null, tab = "sum", needToken = true, version = "";
+let token = sessionStorage.getItem("saap") || "", project = null, tab = "sum", needToken = true, needAdmin = false, version = "", me = null;
+const isAdmin = () => me?.quyen === "Quản trị";        // chỉ để ẩn nút; quyền thật do máy chủ kiểm
 const changed = new Map(), page = { input: 0, load: 0, rc: 0, sap: 0, link: 0 };   // số liệu sửa chưa lưu; trang đang mở của từng thẻ
 
 // Mọi nội dung đi qua textContent, nên chữ trong file người dùng không thể thành mã
@@ -21,7 +22,7 @@ const fmt = (x) => typeof x !== "number" ? (x ?? "") : x.toLocaleString("vi-VN",
 // K hiện ba số lẻ, làm tròn xuống, để 1,049 không hiện thành 1,05
 const ratio = (k) => (Math.floor(k * 1000 + 1e-9) / 1000).toLocaleString("vi-VN", { minimumFractionDigits: 3 });
 const exact = (x) => typeof x === "number" ? x.toLocaleString("vi-VN", { maximumFractionDigits: 6 }) : (x ?? "");
-const TONE = { "Đạt": "ok", "Xong": "ok", "Trực tuyến": "ok", "Đang chạy": "warn", "Thiếu dự trữ": "warn", "Chưa kết luận": "warn", "Cảnh báo": "warn", "Giả định": "warn", "Không đạt": "bad", "Lỗi": "bad", "Bị chặn": "bad", "Sai": "bad" };
+const TONE = { "Đạt": "ok", "Đang dùng": "ok", "Chờ đổi mật khẩu": "warn", "Đã khóa": "bad", "Xong": "ok", "Trực tuyến": "ok", "Đang chạy": "warn", "Thiếu dự trữ": "warn", "Chưa kết luận": "warn", "Cảnh báo": "warn", "Giả định": "warn", "Không đạt": "bad", "Lỗi": "bad", "Bị chặn": "bad", "Sai": "bad" };
 let timer = 0;                                          // lịch hỏi lại trạng thái máy SAP2000
 const state = (s) => el("span", { className: "s s-" + (TONE[s] || "wait") }, s);
 
@@ -33,11 +34,11 @@ let direct = "", backup = false;
 function served(r) { backup = r.headers.get("X-Chi-Doc") === "1"; $("backup").hidden = !backup; return r; }
 async function hello() {
   const h = await served(await fetch(api + "/health")).json();
-  needToken = h.can_ma !== false; version = h.version; direct = h.truc_tiep && h.truc_tiep !== location.origin ? h.truc_tiep + "/api" : "";
+  needToken = h.can_ma !== false; needAdmin = h.can_tao_quan_tri === true; version = h.version; direct = h.truc_tiep && h.truc_tiep !== location.origin ? h.truc_tiep + "/api" : "";
   $("version").textContent = "Bản " + version;
 }
 async function reach(path, options) {
-  const write = options.method === "POST", wait = "Máy chủ chính đang mất kết nối nên chưa lưu và chưa tính được. Thử lại sau ít phút.";
+  const write = options.method === "POST" && path !== "/login", wait = "Máy chủ chính đang mất kết nối nên chưa lưu và chưa tính được. Thử lại sau ít phút.";
   if (backup && write) { await hello(); if (backup) throw new Error(wait); }
   if (direct && !backup) {
     try { return await fetch(direct + path, options); }
@@ -49,7 +50,7 @@ setInterval(() => { if (backup) hello().catch(() => {}); }, 30000);
 
 async function call(path, options = {}) {
   const r = await reach(path, { ...options, headers: { ...options.headers, authorization: "Bearer " + token } });
-  if (r.status === 401) { token = ""; sessionStorage.removeItem("saap"); show("login"); throw new Error("Mã truy cập không đúng."); }
+  if (r.status === 401 && !["/login", "/setup"].includes(path)) signOut();
   if (!r.ok) {
     let d = null;
     try { d = (await r.json()).detail; } catch { /* máy chủ không trả JSON */ }
@@ -58,6 +59,7 @@ async function call(path, options = {}) {
   return r;
 }
 const json = async (path, options) => (await call(path, options)).json();
+const post = (path, body = {}) => json(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
 
 async function busy(button, text, work) {
   if (button) button.disabled = true;
@@ -66,7 +68,58 @@ async function busy(button, text, work) {
   catch (e) { say(e instanceof TypeError ? "Không kết nối được máy chủ. Kiểm tra mạng rồi thử lại." : e.message, true); }
   finally { if (button) button.disabled = false; }
 }
-function show(id) { clearTimeout(timer); for (const x of ["login", "home", "sapbox", "project"]) $(x).hidden = x !== id; $("logout").hidden = id === "login" || !needToken; $("machines").hidden = id === "login" || id === "sapbox"; }
+function show(id) { clearTimeout(timer); 
+  for (const x of ["login", "setup", "password", "home", "sapbox", "users", "project"]) $(x).hidden = x !== id;
+  const inside = !["login", "setup"].includes(id), ready = inside && me && !me.phai_doi;
+  $("logout").hidden = !inside || !needToken; $("mypass").hidden = !ready || !needToken || backup || id === "password";
+  $("machines").hidden = !ready || !isAdmin() || id === "sapbox"; $("accounts").hidden = !ready || !isAdmin() || !needToken || backup || id === "users";
+  $("logout").title = me ? `Đang dùng tài khoản ${me.ten}` : "";
+}
+
+// ---- đăng nhập và tài khoản
+function signOut() { token = ""; me = null; project = null; FIELDS = PAGES = null; sessionStorage.removeItem("saap"); show(needAdmin ? "setup" : "login"); }
+async function enter(ticket) {
+  if (ticket) { token = ticket.phien; sessionStorage.setItem("saap", token); }
+  me = ticket ? ticket.toi : await json("/me");
+  if (me.phai_doi) return askPassword("Đây là mật khẩu tạm do người quản trị cấp. Đặt mật khẩu của riêng mình để vào app.");
+  await home();
+}
+function askPassword(why) { $("password").reset(); $("pwhy").textContent = why; $("pname").value = me.ten; $("pback").hidden = me.phai_doi; show("password"); }
+const same = (a, b) => { if ($(a).value !== $(b).value) throw new Error("Hai lần nhập mật khẩu không giống nhau."); return $(a).value; };
+
+// Chuỗi bí mật chỉ hiện một lần, kèm nút chép
+function secret(text, value) {
+  const copy = el("button", { type: "button", className: "quiet", onclick: async () => { try { await navigator.clipboard.writeText(value); copy.textContent = "Đã chép"; } catch { say("Trình duyệt không cho chép. Hãy chọn dòng đó và bấm Ctrl+C.", true); } } }, "Chép");
+  return el("div", { className: "alert note" }, el("p", {}, text), el("p", {}, code(value)), copy);
+}
+// Nút phải bấm hai lần mới làm
+const sure = (text, work) => el("button", { type: "button", className: "quiet", onclick: (e) => { if (e.target.dataset.sure) return work(e.target); e.target.dataset.sure = "1"; e.target.textContent = "Bấm lần nữa để " + text[0].toLowerCase() + text.slice(1); } }, text);
+
+function openUsers() {
+  show("users"); say("");
+  const box = el("div", {}, el("p", {}, "Đang tải…")), once = el("div", {});
+  const refresh = async () => {
+    const rows = await json("/users");
+    box.replaceChildren(table(["Tên đăng nhập", "Họ tên", "Quyền", "Trạng thái", "Ngày tạo", ""], rows.map((u) => {
+      const act = (path, body, text) => (b) => busy(b, text, async () => { const r = await post(`/users/${u.id}${path}`, body); once.replaceChildren(...(r.mat_khau_tam ? [secret(`Mật khẩu tạm mới của ${u.ten}, chỉ hiện một lần này. Người dùng phải đổi khi đăng nhập:`, r.mat_khau_tam)] : [])); await refresh(); });
+      return [u.ten, u.ho_ten, u.quyen, state(u.khoa ? "Đã khóa" : u.phai_doi ? "Chờ đổi mật khẩu" : "Đang dùng"), when(u.luc), u.id === me.id ? "Tài khoản của anh/chị" : el("div", { className: "row" },
+        u.khoa ? el("button", { type: "button", className: "quiet", onclick: (e) => act("", { khoa: false }, "Đang mở khóa…")(e.target) }, "Mở khóa") : sure("Khóa", act("", { khoa: true }, "Đang khóa…")),
+        sure("Đặt lại mật khẩu", act("/reset", {}, "Đang đặt lại…")),
+        u.quyen === "Quản trị" ? sure("Bỏ quyền quản trị", act("", { quyen: "Người dùng" }, "Đang đổi quyền…")) : sure("Cho làm quản trị", act("", { quyen: "Quản trị" }, "Đang đổi quyền…")))];
+    })));
+  };
+  const name = el("input", { id: "uname", required: true, maxLength: 64, autocapitalize: "none", spellcheck: false, autocomplete: "off", placeholder: "Ví dụ: nguyenvana" }), full = el("input", { id: "ufull", maxLength: 200, autocomplete: "off" });
+  const role = el("select", { id: "urole" }, el("option", {}, "Người dùng"), el("option", {}, "Quản trị"));
+  const field = (label, input) => el("div", { className: "grow" }, el("label", { htmlFor: input.id }, label), input);
+  const form = el("form", { onsubmit: (e) => { e.preventDefault(); busy(form.querySelector("button"), "Đang tạo tài khoản…", async () => {
+    const u = await post("/users", { ten: name.value, ho_ten: full.value, quyen: role.value });
+    once.replaceChildren(secret(`Đã tạo tài khoản ${u.ten}. Mật khẩu tạm chỉ hiện một lần này, gửi riêng cho người dùng. Họ phải đổi khi đăng nhập:`, u.mat_khau_tam));
+    form.reset(); await refresh(); }); } }, el("div", { className: "row" }, field("Tên đăng nhập, không dấu", name), field("Họ tên", full), field("Quyền", role)), el("p", {}), el("button", {}, "Tạo tài khoản"));
+  $("usersview").replaceChildren(
+    el("p", {}, "Người dùng chỉ thấy hồ sơ mẫu, được xem, bấm Tính và tải kết quả, không sửa được số liệu. Quản trị làm được mọi việc. Chọn hồ sơ mẫu ở trang Danh sách."),
+    once, box, el("h3", {}, "Tạo tài khoản"), form);
+  busy(null, "Đang tải…", refresh);
+}
 
 async function save(path, name) {
   const url = URL.createObjectURL(await (await call(path)).blob());
@@ -81,13 +134,16 @@ function table(cols, rows) {
 }
 const pick = (rows, ...keys) => rows.map((r) => keys.map((k) => k === "trang_thai" || k === "muc" ? state(r[k]) : r[k]));
 
-let FIELDS = null, PAGES = null;                        // tên, đơn vị, ghi chú của số liệu; máy chủ chỉ trả về khi có mã truy cập
+let FIELDS = null, PAGES = null;                        // tên, đơn vị, ghi chú của số liệu; máy chủ chỉ trả về khi đã đăng nhập
 async function home() {
   if (!FIELDS) { const f = await json("/fields"); FIELDS = f.so_lieu; PAGES = f.trang; }
+  const rows = await json("/projects"), admin = isAdmin();
+  $("fresh").hidden = !admin; $("listname").textContent = admin ? "Hồ sơ đã có" : "Hồ sơ mẫu";
   show("home");
-  const rows = await json("/projects");
-  $("list").replaceChildren(rows.length ? table(["Tên", "Phiên bản", "Ngày tạo", ""], rows.map((p) => [p.ten, p.phien_ban, new Date(p.luc).toLocaleString("vi-VN"),
-    el("button", { className: "quiet", onclick: (e) => busy(e.target, "Đang mở…", () => load(p.id)) }, "Mở")])) : el("p", {}, "Chưa có hồ sơ nào. Nạp file Excel để bắt đầu."));
+  $("list").replaceChildren(rows.length ? table(["Tên", "Phiên bản", "Ngày tạo", ""], rows.map((p) => [admin && p.mau ? el("span", {}, p.ten, " ", el("span", { className: "badge" }, "Hồ sơ mẫu")) : p.ten, p.phien_ban, new Date(p.luc).toLocaleString("vi-VN"),
+    el("div", { className: "row" }, el("button", { className: "quiet", onclick: (e) => busy(e.target, "Đang mở…", () => load(p.id)) }, "Mở"),
+      ...(admin && needToken && !backup ? [el("button", { className: "quiet", onclick: (e) => busy(e.target, "Đang lưu…", async () => { await post(`/projects/${p.id}/sample`, { mau: !p.mau }); await home(); }) }, p.mau ? "Bỏ hồ sơ mẫu" : "Đặt làm hồ sơ mẫu")] : []))]))
+    : el("p", {}, admin ? "Chưa có hồ sơ nào. Nạp file Excel để bắt đầu." : "Chưa có hồ sơ mẫu nào. Liên hệ người quản trị."));
 }
 function open(p) { project = p; changed.clear(); show("project"); draw(); }
 const compute = async () => open(await json(`/projects/${project.id}/run`, { method: "POST" }));
@@ -107,7 +163,7 @@ function draw() {
   clearTimeout(timer);
   $("name").textContent = project.ten;
   $("meta").textContent = `Phiên bản ${project.phien_ban}. ${project.ghi_chu}. ${new Date(project.luc).toLocaleString("vi-VN")}`;
-  $("export").disabled = !project.lan_chay;
+  $("export").disabled = $("report").disabled = !project.lan_chay; $("refilebox").hidden = !isAdmin();
   $("tabs").replaceChildren(...Object.entries(TABS).map(([k, t]) => el("button", { role: "tab", "aria-selected": String(k === tab), onclick: () => { tab = k; draw(); } }, t)));
   const run = project.lan_chay, need = NEEDS[tab];
   if (tab !== "input" && !run) return $("view").replaceChildren(el("p", {}, "Phiên bản này chưa tính. Bấm Tính để có kết quả."));
@@ -128,13 +184,13 @@ function pages(key, names, body) {
 }
 
 const choose = (code, value) => el("select", { className: "edit", "aria-label": code }, ...FIELDS[code].chon.map((x) => el("option", { value: x, selected: x === value }, x)));
-const setValues = (values) => json(`/projects/${project.id}/values`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ values }) });
+const setValues = (values) => post(`/projects/${project.id}/values`, { values });
 
 // Hai nguồn lực đặt cạnh nhau; đổi nguồn là tạo phiên bản mới rồi tính lại
 function source(code, label, file, app, log) {
   const s = choose(code, project.so_lieu.v[code]), name = FIELDS[code].chon.find((x) => x !== "Hồ sơ"), again = el("button", { className: "quiet", onclick: () => busy(again, "Đang gọi lại app…", compute) }, "Gọi lại");
   s.onchange = () => busy(s, "Đang tính lại…", async () => { await setValues({ [code]: s.value }); await compute(); });
-  return el("div", {}, el("p", {}, "Nguồn đang dùng: ", s),
+  return el("div", {}, el("p", {}, "Nguồn đang dùng: ", isAdmin() ? s : project.so_lieu.v[code]),
     ...(app ? [] : [el("div", { className: "alert" }, el("p", {}, `Chưa có kết quả từ app ${name}. ${log ? log.ghi_chu : ""}`), again)]),
     table(["Nguồn", label, "Chi tiết"], [["Hồ sơ", ...file], ...(app ? [[name, ...app]] : [])]));
 }
@@ -176,7 +232,7 @@ const VIEW = {
       ...(run.results.S0.ket_qua.length ? [el("h3", {}, "Cảnh báo số liệu"), table(["Mức", "Nội dung"], pick(run.results.S0.ket_qua, "muc", "noi_dung"))] : [])];
   },
   input() {
-    const { v, status } = project.so_lieu;
+    const { v, status } = project.so_lieu, admin = isAdmin();
     const search = el("input", { type: "search", placeholder: "Tìm theo tên hoặc mã, ví dụ đệm, fck", "aria-label": "Tìm số liệu" });
     const doubt = el("input", { type: "checkbox" }), count = el("span"), box = el("div");
     const apply = el("button", { onclick: () => busy(apply, "Đang lưu và tính lại…", async () => { open(await setValues(Object.fromEntries(changed))); await compute(); say(`Đã lưu thành phiên bản ${project.phien_ban} và tính lại.`); }) }, "Lưu và tính lại");
@@ -185,6 +241,7 @@ const VIEW = {
     const row = (k) => {
       const f = FIELDS[k], name = el("span", {}, f.ten, el("small", {}, k)), tail = [f.don_vi, state(status[k] || ""), f.ghi_chu];
       const now = changed.has(k) ? changed.get(k) : v[k];
+      if (!admin) return [name, exact(v[k]), ...tail];
       if (k === "dem_z") return [name, "App tự tính", ...tail];
       if (f.chon) { const s = choose(k, now); s.onchange = () => set(k, s.value); return [name, s, ...tail]; }
       const input = el("input", { className: "edit", value: exact(now), "aria-label": f.ten });
@@ -203,7 +260,7 @@ const VIEW = {
     const grid = (codes) => table(["Thông số", "Giá trị", "Đơn vị", "Trạng thái", "Nguồn, ghi chú trong file mẫu"], codes.map(row));
     const body = (i) => {
       const p = PAGES[i], parts = p.muc.flatMap((m) => [el("h3", {}, m.ten), grid(m.ma)]);
-      return [el("h2", {}, p.ten), ...parts, ...p.bang.flatMap(caseTable), ...(p.bang.length ? [el("p", { className: "soft" }, "Các bảng nhiều dòng chỉ xem ở đây. Muốn sửa thì sửa trong file Excel rồi bấm Nạp lại Excel.")] : [])];
+      return [el("h2", {}, p.ten), ...parts, ...p.bang.flatMap(caseTable), ...(admin && p.bang.length ? [el("p", { className: "soft" }, "Các bảng nhiều dòng chỉ xem ở đây. Muốn sửa thì sửa trong file Excel rồi bấm Nạp lại Excel.")] : [])];
     };
     const names = PAGES.map((p) => { const n = p.muc.flatMap((m) => m.ma).filter((k) => DOUBT.includes(status[k])).length; return n ? [p.ten, el("span", { className: "badge", title: "Số ô cần xác nhận" }, String(n))] : p.ten; });
     const fill = () => {
@@ -213,7 +270,7 @@ const VIEW = {
       box.replaceChildren(...(found.length ? found.flatMap(([t, codes]) => [el("h3", {}, t), grid(codes)]) : [el("p", {}, "Không có số liệu nào khớp.")]));
     };
     search.oninput = fill; doubt.onchange = fill; note(); fill();
-    return [el("div", { className: "row tools" }, el("div", { className: "grow" }, search), el("label", { className: "check" }, doubt, "Chỉ hiện số cần xác nhận"), count, apply), box];
+    return [el("div", { className: "row tools" }, el("div", { className: "grow" }, search), el("label", { className: "check" }, doubt, "Chỉ hiện số cần xác nhận"), ...(admin ? [count, apply] : [el("span", { className: "soft" }, "Chỉ xem")])), box];
   },
   plan(g) {
     const v = project.so_lieu.v, { l_pd: L, b_ben: B } = v;
@@ -298,7 +355,9 @@ const VIEW = {
   sap(g, run) {
     const s7 = run.results.S7 || {}, real = s7.nguon === "SAP2000";
     const names = ["Chạy trên máy SAP2000", "Làm bằng tay", "Mô hình", ...(real ? ["Kiểm cân bằng"] : [])];
-    const top = [el("p", {}, "Nội lực đang dùng: ", state(run.log.S7.trang_thai), " " + run.log.S7.ghi_chu),
+    const status = el("p", {}, "Nội lực đang dùng: ", state(run.log.S7.trang_thai), " " + run.log.S7.ghi_chu);
+    if (!isAdmin()) return [status, ...about(g)];           // gửi việc sang SAP2000 chỉ dành cho quản trị
+    const top = [status,
       ...(project.so_lieu.sap ? [clearSap()] : [])];
     return [...top, pages("sap", names, (i) => [remote, byHand, () => about(g), () => [table(["Trường hợp", "Phương", "Tổng tải (kN)", "Phản lực (kN)"], pick(s7.balance, "truong_hop", "phuong", "tai", "phan_luc")), ...s7.notes.map((x) => el("p", {}, x))]][i]())];
   },
@@ -344,10 +403,10 @@ function remote() {
       return busy(null, "Đã có kết quả SAP2000, đang mở…", async () => { tab = "sum"; await load(pid); if (!project.lan_chay) await compute(); say("Đã cập nhật hồ sơ bằng kết quả SAP2000."); });
     }
     if (live) box.dataset.live = "1"; else delete box.dataset.live;
-    const post = (path, text) => (e) => busy(e.target, text, async () => { await json(path, { method: "POST", headers: { "content-type": "application/json" } , body: "{}" }); await refresh(); });
+    const send = (path, text) => (e) => busy(e.target, text, async () => { await post(path); await refresh(); });
     box.replaceChildren(
       el("p", {}, online.length ? `Máy đang trực tuyến: ${online.map((m) => m.ten).join(", ")}.` : ms.length ? "Chưa có máy nào trực tuyến. Mở chay.bat trên máy SAP2000; việc gửi đi sẽ chờ đến khi máy đó nối lại." : "Chưa có máy SAP2000 nào. Bấm Máy và hướng dẫn kết nối để thêm máy."),
-      el("div", { className: "row" }, live ? el("button", { className: "quiet", onclick: post(url + "/cancel", "Đang hủy…") }, "Hủy lần chạy này") : el("button", { disabled: !ms.length, onclick: post(url, "Đang gửi…") }, "Gửi sang máy SAP2000"),
+      el("div", { className: "row" }, live ? el("button", { className: "quiet", onclick: send(url + "/cancel", "Đang hủy…") }, "Hủy lần chạy này") : el("button", { disabled: !ms.length, onclick: send(url, "Đang gửi…") }, "Gửi sang máy SAP2000"),
         el("button", { className: "quiet", onclick: openMachines }, "Máy và hướng dẫn kết nối")),
       ...(j ? [el("h3", {}, "Lần chạy gần nhất"), table(["Trạng thái", "Nội dung", "Máy", "Gửi lúc", "Xong lúc"], [[state(j.trang_thai), j.noi_dung, j.may, when(j.tao), j.xong ? when(j.xong) : ""]])] : []));
     timer = setTimeout(refresh, 5000);
@@ -366,14 +425,13 @@ function machineList() {
       const ms = await json("/machines");
       if (!box.isConnected) return;
       box.replaceChildren(ms.length ? table(["Tên máy", "Trạng thái", "Lần cuối", "Thông tin", ""], ms.map((m) => [m.ten, state(m.truc_tuyen ? "Trực tuyến" : "Ngoại tuyến"), when(m.lan_cuoi), m.thong_tin,
-        el("button", { className: "quiet", onclick: (e) => { if (e.target.dataset.sure) busy(e.target, "Đang bỏ…", async () => { await json(`/machines/${m.id}/remove`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" }); await refresh(); }); else { e.target.dataset.sure = "1"; e.target.textContent = "Bấm lần nữa để bỏ"; clearTimeout(timer); } } }, "Bỏ máy")])) : el("p", {}, "Chưa có máy nào."));
+        el("button", { className: "quiet", onclick: (e) => { if (e.target.dataset.sure) busy(e.target, "Đang bỏ…", async () => { await post(`/machines/${m.id}/remove`); await refresh(); }); else { e.target.dataset.sure = "1"; e.target.textContent = "Bấm lần nữa để bỏ"; clearTimeout(timer); } } }, "Bỏ máy")])) : el("p", {}, "Chưa có máy nào."));
     } catch (e) { box.replaceChildren(el("p", { className: "s-bad" }, e.message)); }
     timer = setTimeout(refresh, 10000);
   };
   const form = el("form", { onsubmit: (e) => { e.preventDefault(); const b = form.querySelector("button"); busy(b, "Đang tạo khóa…", async () => {
-    const m = await json("/machines", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ten: name.value }) });
-    const copy = el("button", { type: "button", className: "quiet", onclick: async () => { try { await navigator.clipboard.writeText(m.khoa); copy.textContent = "Đã chép"; } catch { say("Trình duyệt không cho chép. Hãy chọn dòng khóa và bấm Ctrl+C.", true); } } }, "Chép khóa");
-    fresh.replaceChildren(el("div", { className: "alert note" }, el("p", {}, `Khóa của máy "${m.ten}". Khóa chỉ hiện một lần này, hãy dán ngay vào cai-dat.bat trên máy SAP2000:`), el("p", {}, code(m.khoa)), copy));
+    const m = await post("/machines", { ten: name.value });
+    fresh.replaceChildren(secret(`Khóa của máy "${m.ten}". Khóa chỉ hiện một lần này, hãy dán ngay vào cai-dat.bat trên máy SAP2000:`, m.khoa));
     name.value = ""; await refresh(); }); } },
     el("label", { htmlFor: "mname" }, "Tên máy"), el("div", { className: "row" }, el("div", { className: "grow" }, name), el("button", {}, "Thêm máy")));
   queueMicrotask(refresh);
@@ -432,16 +490,26 @@ function upload(input, path) {
 }
 upload($("file"), () => "/projects");
 upload($("refile"), () => `/projects/${project.id}/upload`);
-$("login").onsubmit = (e) => { e.preventDefault(); token = $("token").value.trim(); $("token").value = ""; busy(null, "Đang kiểm tra…", async () => { await home(); sessionStorage.setItem("saap", token); }); };
-$("logout").onclick = () => { token = ""; sessionStorage.removeItem("saap"); show("login"); say(""); };
+$("login").onsubmit = (e) => { e.preventDefault(); busy(e.submitter, "Đang đăng nhập…", async () => { const t = await post("/login", { ten: $("user").value, mat_khau: $("pass").value }); $("login").reset(); await enter(t); }); };
+$("setup").onsubmit = (e) => { e.preventDefault(); busy(e.submitter, "Đang tạo tài khoản…", async () => {
+  const t = await post("/setup", { ma: $("scode").value, ten: $("sname").value, mat_khau: same("spass", "spass2") });
+  needAdmin = false; $("setup").reset(); await enter(t); say("Đã tạo tài khoản quản trị."); }); };
+$("password").onsubmit = (e) => { e.preventDefault(); busy(e.submitter, "Đang đổi mật khẩu…", async () => {
+  const t = await post("/me/password", { cu: $("pold").value, moi: same("pnew", "pnew2") });
+  $("password").reset(); await enter(t); say("Đã đổi mật khẩu. Các phiên đăng nhập khác của tài khoản này đã hết hiệu lực."); }); };
+$("logout").onclick = () => { signOut(); say(""); };
+$("mypass").onclick = () => { say(""); askPassword(`Tài khoản: ${me.ten}.`); };
+$("accounts").onclick = openUsers;
+$("pback").onclick = $("usersback").onclick = () => busy(null, "Đang tải…", home);
 $("template").onclick = (e) => busy(e.target, "Đang tải…", () => save("/template", "Mau-so-lieu-dau-vao.xlsx"));
 $("machines").onclick = openMachines;
 $("sapback").onclick = () => busy(null, "Đang tải…", home);
 $("back").onclick = () => busy(null, "Đang tải…", home);
 $("run").onclick = (e) => busy(e.target, "Đang tính…", async () => { tab = "sum"; open(await json(`/projects/${project.id}/run`, { method: "POST" })); });
 $("export").onclick = (e) => busy(e.target, "Đang xuất…", () => save(`/projects/${project.id}/export`, `ket-qua-v${project.phien_ban}.xlsx`));
+$("report").onclick = (e) => busy(e.target, "Đang soạn báo cáo…", () => save(`/projects/${project.id}/report.docx`, `bao-cao-v${project.phien_ban}.docx`));
 busy(null, "Đang tải…", async () => {
   // Máy chủ chạy không có mã (thử trên máy cá nhân) thì vào thẳng danh sách
   await hello();
-  if (token || !needToken) await home(); else show("login");
+  if (token || !needToken) await enter(); else signOut();
 });

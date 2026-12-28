@@ -55,3 +55,6 @@ td small { display: block; color: var(--soft); } .soft { color: var(--soft); mar
 .wrap th { white-space: normal; vertical-align: bottom; } .wrap td:first-child { min-width: 150px; }
 code { background: var(--bg); border: 1px solid var(--line); border-radius: 4px; padding: 1px 6px; overflow-wrap: anywhere; user-select: all; }
 .note { border-color: #a9c9da; background: #eef6fa; } header .row { flex-wrap: nowrap; } li { margin-bottom: 6px; } form label { display: block; margin-bottom: 4px; }
+@media (max-width: 760px) { header { flex-wrap: wrap; gap: 8px; } header .row { flex-wrap: wrap; } header button { padding: 5px 10px; font-size: .9rem; } }
+td .row { flex-wrap: nowrap; } td .row button { white-space: nowrap; }
+.narrow .soft { margin: 0; font-size: .9rem; }
