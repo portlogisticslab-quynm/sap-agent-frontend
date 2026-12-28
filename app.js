@@ -82,7 +82,7 @@ function show(id) { clearTimeout(timer);
   for (const x of ["login", "setup", "password", "home", "sapbox", "users", "project"]) $(x).hidden = x !== id;
   const inside = !["login", "setup"].includes(id), ready = inside && me && !me.phai_doi;
   $("signin").hidden = !inside || !!me || !needToken; $("logout").hidden = !inside || !me || !needToken; $("mypass").hidden = !ready || !needToken || backup || id === "password";
-  $("machines").hidden = !ready || !isAdmin() || id === "sapbox"; $("accounts").hidden = !ready || !isAdmin() || !needToken || backup || id === "users";
+  $("machines").hidden = !ready || id === "sapbox"; $("accounts").hidden = !ready || !isAdmin() || !needToken || backup || id === "users";
   $("logout").title = me ? `Đang dùng tài khoản ${me.ten}` : "";
 }
 
@@ -369,7 +369,7 @@ const VIEW = {
     const s7 = run.results.S7 || {}, real = s7.nguon === "SAP2000";
     const names = ["Chạy trên máy SAP2000", "Làm bằng tay", "Mô hình", ...(real ? ["Kiểm cân bằng"] : [])];
     const status = el("p", {}, "Nội lực đang dùng: ", state(run.log.S7.trang_thai), " " + run.log.S7.ghi_chu);
-    if (!isAdmin()) return [status, ...(real ? [] : [el("p", { className: "soft" }, "Việc chạy SAP2000 do người quản trị gửi. Chưa có thì cốt thép và cọc tính theo nội lực ở sheet 15 của file Excel.")]), ...about(g)];
+    if (!mayEdit()) return [status, ...(real ? [] : [el("p", { className: "soft" }, "Hồ sơ này chỉ xem nên không gửi sang SAP2000 được. Đăng nhập và tạo hồ sơ của mình để chạy trên máy SAP2000 của anh/chị. Chưa có kết quả SAP2000 thì cốt thép và cọc tính theo nội lực ở sheet 15 của file Excel.")]), ...about(g)];
     const top = [status,
       ...(project.so_lieu.sap ? [clearSap()] : [])];
     return [...top, pages("sap", names, (i) => [remote, byHand, () => about(g), () => [table(["Trường hợp", "Phương", "Tổng tải (kN)", "Phản lực (kN)"], pick(s7.balance, "truong_hop", "phuong", "tai", "phan_luc")), ...s7.notes.map((x) => el("p", {}, x))]][i]())];
@@ -407,7 +407,7 @@ function remote() {
   const refresh = async () => {
     clearTimeout(timer);
     let j, ms;
-    try { [j, ms] = await Promise.all([json(url), json("/machines")]); }
+    try { [j, ms] = await Promise.all([json(url), json("/machines")]); ms = ms.filter((m) => m.cua_toi); }
     catch (e) { box.replaceChildren(el("p", { className: "s-bad" }, `Chưa xem được trạng thái: ${e.message}`)); if (box.isConnected) timer = setTimeout(refresh, 5000); return; }
     if (!box.isConnected || project.id !== pid) return;
     const live = j && ["Đang chờ", "Đang chạy"].includes(j.trang_thai), online = ms.filter((m) => m.truc_tuyen);
@@ -418,8 +418,8 @@ function remote() {
     if (live) box.dataset.live = "1"; else delete box.dataset.live;
     const send = (path, text) => (e) => busy(e.target, text, async () => { await post(path); await refresh(); });
     box.replaceChildren(
-      el("p", {}, online.length ? `Máy đang trực tuyến: ${online.map((m) => m.ten).join(", ")}.` : ms.length ? "Chưa có máy nào trực tuyến. Mở chay.bat trên máy SAP2000; việc gửi đi sẽ chờ đến khi máy đó nối lại." : "Chưa có máy SAP2000 nào. Bấm Máy và hướng dẫn kết nối để thêm máy."),
-      el("div", { className: "row" }, live ? el("button", { className: "quiet", onclick: send(url + "/cancel", "Đang hủy…") }, "Hủy lần chạy này") : el("button", { disabled: !ms.length, onclick: send(url, "Đang gửi…") }, "Gửi sang máy SAP2000"),
+      el("p", {}, online.length ? `Máy của anh/chị đang trực tuyến: ${online.map((m) => m.ten).join(", ")}.` : ms.length ? "Máy của anh/chị chưa trực tuyến. Mở chay.bat trên máy SAP2000; việc gửi đi sẽ chờ đến khi máy đó nối lại." : "Anh/chị chưa nối máy SAP2000 nào. Bấm Máy và hướng dẫn kết nối để thêm máy của mình."),
+      el("div", { className: "row" }, live ? el("button", { className: "quiet", onclick: send(url + "/cancel", "Đang hủy…") }, "Hủy lần chạy này") : el("button", { disabled: !ms.length, onclick: send(url, "Đang gửi…") }, "Gửi sang máy SAP2000 của tôi"),
         el("button", { className: "quiet", onclick: openMachines }, "Máy và hướng dẫn kết nối")),
       ...(j ? [el("h3", {}, "Lần chạy gần nhất"), table(["Trạng thái", "Nội dung", "Máy", "Gửi lúc", "Xong lúc"], [[state(j.trang_thai), j.noi_dung, j.may, when(j.tao), j.xong ? when(j.xong) : ""]])] : []));
     timer = setTimeout(refresh, 5000);
@@ -431,13 +431,13 @@ function remote() {
 function openMachines() { show("sapbox"); say(""); $("sapview").replaceChildren(pages("link", ["Các máy đã nối", "Hướng dẫn kết nối", "Khi gặp lỗi"], (i) => [machineList, guide, trouble][i]())); }
 
 function machineList() {
-  const box = el("div", {}, el("p", {}, "Đang tải…")), name = el("input", { id: "mname", maxLength: 100, required: true, placeholder: "Ví dụ: Máy phòng kết cấu" }), fresh = el("div", {});
+  const box = el("div", {}, el("p", {}, "Đang tải…")), name = el("input", { id: "mname", maxLength: 100, required: true, placeholder: "Ví dụ: Máy của tôi ở văn phòng" }), fresh = el("div", {}), all = isAdmin() && needToken;
   const refresh = async () => {
     clearTimeout(timer);
     try {
       const ms = await json("/machines");
       if (!box.isConnected) return;
-      box.replaceChildren(ms.length ? table(["Tên máy", "Trạng thái", "Lần cuối", "Thông tin", ""], ms.map((m) => [m.ten, state(m.truc_tuyen ? "Trực tuyến" : "Ngoại tuyến"), when(m.lan_cuoi), m.thong_tin,
+      box.replaceChildren(ms.length ? table(["Tên máy", ...(all ? ["Người nối"] : []), "Trạng thái", "Lần cuối", "Thông tin", ""], ms.map((m) => [m.ten, ...(all ? [m.cua_toi ? "Tôi" : m.chu] : []), state(m.truc_tuyen ? "Trực tuyến" : "Ngoại tuyến"), when(m.lan_cuoi), m.thong_tin,
         el("button", { className: "quiet", onclick: (e) => { if (e.target.dataset.sure) busy(e.target, "Đang bỏ…", async () => { await post(`/machines/${m.id}/remove`); await refresh(); }); else { e.target.dataset.sure = "1"; e.target.textContent = "Bấm lần nữa để bỏ"; clearTimeout(timer); } } }, "Bỏ máy")])) : el("p", {}, "Chưa có máy nào."));
     } catch (e) { box.replaceChildren(el("p", { className: "s-bad" }, e.message)); }
     timer = setTimeout(refresh, 10000);
@@ -448,14 +448,14 @@ function machineList() {
     name.value = ""; await refresh(); }); } },
     el("label", { htmlFor: "mname" }, "Tên máy"), el("div", { className: "row" }, el("div", { className: "grow" }, name), el("button", {}, "Thêm máy")));
   queueMicrotask(refresh);
-  return [box, el("h3", {}, "Thêm máy"), form, fresh];
+  return [el("p", {}, "Nối máy có SAP2000 của chính anh/chị. Việc anh/chị gửi chỉ chạy trên máy của anh/chị, không chạy trên máy của người khác."), box, el("h3", {}, "Thêm máy"), form, fresh];
 }
 
 function kitButton() { const b = el("button", { onclick: () => busy(b, "Đang tải…", () => save("/machines/kit", "sap-may-sap2000.zip")) }, "Tải chương trình nối máy"); return b; }
 
 function guide() {
   return [
-    el("p", {}, "Máy có SAP2000 có thể ở bất kỳ đâu, chỉ cần có Internet. Máy này tự hỏi app xem có việc không, nên không phải mở cổng, không cần IP cố định, không cần VPN."),
+    el("p", {}, "Mỗi người nối máy có SAP2000 của mình, có thể chính là máy đang dùng. Máy ở đâu cũng được, chỉ cần có Internet. Máy này tự hỏi app xem có việc không, nên không phải mở cổng, không cần IP cố định, không cần VPN."),
     el("p", {}, "Các máy khác chỉ dùng trình duyệt để mở app, không cần cài gì. Ba app berthing, mooringloads và rcdesign do máy chủ gọi, không phụ thuộc máy của anh/chị."),
     el("div", { className: "alert" }, el("p", {}, "Phần tự điều khiển SAP2000 viết theo tài liệu của CSI nhưng chưa được thử trên SAP2000 thật, vì chưa có bản quyền. Lần chạy đầu hãy mở file .sdb để kiểm tra lại mô hình.")),
     el("h3", {}, "1. Chuẩn bị máy Windows"), steps(
@@ -470,18 +470,19 @@ function guide() {
       ["Mở ", code("kiem-tra.bat"), ". Chương trình thử nối app rồi mở SAP2000. Kết quả đúng là dòng \"Máy đã sẵn sàng\"."]),
     el("h3", {}, "3. Chạy hằng ngày"), steps(
       ["Mở ", code("chay.bat"), " và giữ cửa sổ đó. Trang Các máy đã nối sẽ hiện Trực tuyến."],
-      "Trên máy bất kỳ, mở hồ sơ, bấm Tính, vào thẻ SAP2000 và bấm Gửi sang máy SAP2000.",
+      "Trên máy bất kỳ, đăng nhập đúng tài khoản đã nối máy, mở hồ sơ của mình, bấm Tính, vào thẻ SAP2000 và bấm Gửi sang máy SAP2000 của tôi.",
       "Máy SAP2000 tự nhập mô hình, chạy phân tích, đọc nội lực và gửi về. App kiểm cân bằng tải rồi tính lại cốt thép, cọc và chuyển vị.",
       ["Mô hình .sdb được giữ ở ", code("Documents\\sap-mo-hinh"), " trên máy SAP2000 để kỹ sư mở xem."],
       "Trong lúc chạy, không đăng xuất Windows và tắt chế độ ngủ của máy. Khóa màn hình thì được."),
     el("h3", {}, "4. Bản quyền và an toàn"), steps(
-      "Chỉ kỹ sư đứng tên bản quyền nên gửi việc sang SAP2000. Muốn nhiều người cùng dùng qua một máy, hãy hỏi CSI bằng văn bản trước.",
-      "Khóa của máy chỉ lấy được mô hình và gửi kết quả, không mở được hồ sơ. Nghi bị lộ thì bấm Bỏ máy và tạo khóa mới.",
+      "Mỗi người dùng bản quyền SAP2000 của mình trên máy của mình. Không dùng chung một tài khoản app để nhiều người chạy qua một máy; nếu cần làm vậy, hãy hỏi CSI bằng văn bản trước.",
+      "Khóa của máy chỉ lấy được mô hình của việc anh/chị gửi và trả kết quả, không mở được hồ sơ. Không gửi khóa cho người khác. Nghi bị lộ thì bấm Bỏ máy và tạo khóa mới.",
       "Mỗi máy chạy một việc mỗi lúc. Các việc gửi sau sẽ chờ."),
   ];
 }
 const trouble = () => [table(["Hiện tượng", "Cách xử lý"], [
   ["Máy hiện Ngoại tuyến", "Mở chay.bat và xem dòng cuối. Nếu báo không gọi được app, thử mở địa chỉ app bằng trình duyệt trên chính máy đó."],
+  ["Đã gửi nhưng việc cứ chờ", "Việc chỉ chạy trên máy do chính tài khoản đang đăng nhập nối. Xem trang Các máy đã nối có máy đó và đang Trực tuyến không."],
   ["Khóa của máy không đúng hoặc đã bị bỏ", "Tạo khóa mới ở trang Các máy đã nối rồi chạy lại cai-dat.bat."],
   ["Không thấy SAP2000 trên máy này", "Mở SAP2000 một lần bằng Run as administrator, đóng lại, chạy lại kiem-tra.bat. Python phải là bản 64-bit."],
   ["SAP2000 báo lỗi khi khởi động", "Mở SAP2000 bằng tay. Nếu không mở được thì bản quyền chưa kích hoạt hoặc đang được dùng ở máy khác."],
