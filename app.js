@@ -2,7 +2,9 @@
 const $ = (id) => document.getElementById(id);
 const api = (window.SAAP_API || "") + "/api";
 let token = sessionStorage.getItem("saap") || "", project = null, tab = "sum", needToken = true, needAdmin = false, version = "", me = null;
-const isAdmin = () => me?.quyen === "Quản trị";        // chỉ để ẩn nút; quyền thật do máy chủ kiểm
+// Chỉ để ẩn nút; quyền thật do máy chủ kiểm. me là null khi khách xem mà không đăng nhập
+const isAdmin = () => me?.quyen === "Quản trị", mayCreate = () => !!me?.tao_ho_so && !backup;
+const mayEdit = () => isAdmin() || !!project?.sua;
 const changed = new Map(), page = { input: 0, load: 0, rc: 0, sap: 0, link: 0 };   // số liệu sửa chưa lưu; trang đang mở của từng thẻ
 
 // Mọi nội dung đi qua textContent, nên chữ trong file người dùng không thể thành mã
@@ -57,8 +59,8 @@ document.addEventListener("visibilitychange", async () => {
 });
 
 async function call(path, options = {}) {
-  const r = await reach(path, { ...options, headers: { ...options.headers, authorization: "Bearer " + token } });
-  if (r.status === 401 && !["/login", "/setup"].includes(path)) signOut();
+  const r = await reach(path, { ...options, headers: { ...options.headers, ...(token ? { authorization: "Bearer " + token } : {}) } });
+  if (r.status === 401 && !["/login", "/setup"].includes(path)) { signOut(); show("login"); }
   if (!r.ok) {
     let d = null;
     try { d = (await r.json()).detail; } catch { /* máy chủ không trả JSON */ }
@@ -79,13 +81,13 @@ async function busy(button, text, work) {
 function show(id) { clearTimeout(timer); 
   for (const x of ["login", "setup", "password", "home", "sapbox", "users", "project"]) $(x).hidden = x !== id;
   const inside = !["login", "setup"].includes(id), ready = inside && me && !me.phai_doi;
-  $("logout").hidden = !inside || !needToken; $("mypass").hidden = !ready || !needToken || backup || id === "password";
+  $("signin").hidden = !inside || !!me || !needToken; $("logout").hidden = !inside || !me || !needToken; $("mypass").hidden = !ready || !needToken || backup || id === "password";
   $("machines").hidden = !ready || !isAdmin() || id === "sapbox"; $("accounts").hidden = !ready || !isAdmin() || !needToken || backup || id === "users";
   $("logout").title = me ? `Đang dùng tài khoản ${me.ten}` : "";
 }
 
 // ---- đăng nhập và tài khoản
-function signOut() { token = ""; me = null; project = null; FIELDS = PAGES = null; sessionStorage.removeItem("saap"); show(needAdmin ? "setup" : "login"); }
+function signOut() { token = ""; me = null; project = null; FIELDS = PAGES = null; sessionStorage.removeItem("saap"); }
 async function enter(ticket) {
   if (ticket) { token = ticket.phien; sessionStorage.setItem("saap", token); }
   me = ticket ? ticket.toi : await json("/me");
@@ -108,9 +110,11 @@ function openUsers() {
   const box = el("div", {}, el("p", {}, "Đang tải…")), once = el("div", {});
   const refresh = async () => {
     const rows = await json("/users");
-    box.replaceChildren(table(["Tên đăng nhập", "Họ tên", "Quyền", "Trạng thái", "Ngày tạo", ""], rows.map((u) => {
+    box.replaceChildren(table(["Tên đăng nhập", "Họ tên", "Quyền", "Tạo hồ sơ", "Trạng thái", "Ngày tạo", ""], rows.map((u) => {
       const act = (path, body, text) => (b) => busy(b, text, async () => { const r = await post(`/users/${u.id}${path}`, body); once.replaceChildren(...(r.mat_khau_tam ? [secret(`Mật khẩu tạm mới của ${u.ten}, chỉ hiện một lần này. Người dùng phải đổi khi đăng nhập:`, r.mat_khau_tam)] : [])); await refresh(); });
-      return [u.ten, u.ho_ten, u.quyen, state(u.khoa ? "Đã khóa" : u.phai_doi ? "Chờ đổi mật khẩu" : "Đang dùng"), when(u.luc), u.id === me.id ? "Tài khoản của anh/chị" : el("div", { className: "row" },
+      const may = el("input", { type: "checkbox", checked: u.tao_ho_so, "aria-label": `Cho ${u.ten} tạo hồ sơ` });
+      may.onchange = () => act("", { tao_ho_so: may.checked }, "Đang đổi quyền…")(may);
+      return [u.ten, u.ho_ten, u.quyen, u.quyen === "Quản trị" ? "Có" : may, state(u.khoa ? "Đã khóa" : u.phai_doi ? "Chờ đổi mật khẩu" : "Đang dùng"), when(u.luc), u.id === me.id ? "Tài khoản của anh/chị" : el("div", { className: "row" },
         u.khoa ? el("button", { type: "button", className: "quiet", onclick: (e) => act("", { khoa: false }, "Đang mở khóa…")(e.target) }, "Mở khóa") : sure("Khóa", act("", { khoa: true }, "Đang khóa…")),
         sure("Đặt lại mật khẩu", act("/reset", {}, "Đang đặt lại…")),
         u.quyen === "Quản trị" ? sure("Bỏ quyền quản trị", act("", { quyen: "Người dùng" }, "Đang đổi quyền…")) : sure("Cho làm quản trị", act("", { quyen: "Quản trị" }, "Đang đổi quyền…")))];
@@ -124,7 +128,7 @@ function openUsers() {
     once.replaceChildren(secret(`Đã tạo tài khoản ${u.ten}. Mật khẩu tạm chỉ hiện một lần này, gửi riêng cho người dùng. Họ phải đổi khi đăng nhập:`, u.mat_khau_tam));
     form.reset(); await refresh(); }); } }, el("div", { className: "row" }, field("Tên đăng nhập, không dấu", name), field("Họ tên", full), field("Quyền", role)), el("p", {}), el("button", {}, "Tạo tài khoản"));
   $("usersview").replaceChildren(
-    el("p", {}, "Người dùng chỉ thấy hồ sơ mẫu, được xem, bấm Tính và tải kết quả, không sửa được số liệu. Quản trị làm được mọi việc. Chọn hồ sơ mẫu ở trang Danh sách."),
+    el("p", {}, "Người dùng tạo và nạp Excel được hồ sơ của mình, chỉ thấy hồ sơ của mình và hồ sơ mẫu. Bỏ dấu ở cột Tạo hồ sơ thì người đó chỉ còn xem và tính. Quản trị thấy và làm được mọi việc. Người không có tài khoản chỉ xem và tính hồ sơ mẫu."),
     once, box, el("h3", {}, "Tạo tài khoản"), form);
   busy(null, "Đang tải…", refresh);
 }
@@ -142,16 +146,17 @@ function table(cols, rows) {
 }
 const pick = (rows, ...keys) => rows.map((r) => keys.map((k) => k === "trang_thai" || k === "muc" ? state(r[k]) : r[k]));
 
-let FIELDS = null, PAGES = null;                        // tên, đơn vị, ghi chú của số liệu; máy chủ chỉ trả về khi đã đăng nhập
+let FIELDS = null, PAGES = null;                        // tên, đơn vị, ghi chú của số liệu; lấy từ file mẫu
 async function home() {
   if (!FIELDS) { const f = await json("/fields"); FIELDS = f.so_lieu; PAGES = f.trang; }
   const rows = await json("/projects"), admin = isAdmin();
-  $("fresh").hidden = !admin; $("listname").textContent = admin ? "Hồ sơ đã có" : "Hồ sơ mẫu";
+  $("fresh").hidden = !mayCreate(); $("listname").textContent = me ? "Hồ sơ" : "Hồ sơ mẫu";
+  $("hint").hidden = mayCreate(); $("hint").textContent = backup ? "Máy dự phòng không nhận hồ sơ mới." : me ? "Tài khoản này xem và tính được, chưa được cấp quyền tạo hồ sơ. Liên hệ người quản trị nếu cần." : "Anh/chị đang xem không đăng nhập: mở, tính và tải kết quả hồ sơ mẫu được. Đăng nhập để tạo hồ sơ của mình và nạp file Excel.";
   show("home");
-  $("list").replaceChildren(rows.length ? table(["Tên", "Phiên bản", "Ngày tạo", ""], rows.map((p) => [admin && p.mau ? el("span", {}, p.ten, " ", el("span", { className: "badge" }, "Hồ sơ mẫu")) : p.ten, p.phien_ban, new Date(p.luc).toLocaleString("vi-VN"),
+  $("list").replaceChildren(rows.length ? table(["Tên", "Phiên bản", ...(admin && needToken ? ["Người tạo"] : []), "Ngày tạo", ""], rows.map((p) => [me && p.mau ? el("span", {}, p.ten, " ", el("span", { className: "badge" }, "Hồ sơ mẫu")) : p.ten, p.phien_ban, ...(admin && needToken ? [p.nguoi_tao || "Quản trị"] : []), new Date(p.luc).toLocaleString("vi-VN"),
     el("div", { className: "row" }, el("button", { className: "quiet", onclick: (e) => busy(e.target, "Đang mở…", () => load(p.id)) }, "Mở"),
       ...(admin && needToken && !backup ? [el("button", { className: "quiet", onclick: (e) => busy(e.target, "Đang lưu…", async () => { await post(`/projects/${p.id}/sample`, { mau: !p.mau }); await home(); }) }, p.mau ? "Bỏ hồ sơ mẫu" : "Đặt làm hồ sơ mẫu")] : []))]))
-    : el("p", {}, admin ? "Chưa có hồ sơ nào. Nạp file Excel để bắt đầu." : "Chưa có hồ sơ mẫu nào. Liên hệ người quản trị."));
+    : el("p", {}, mayCreate() ? "Chưa có hồ sơ nào. Nạp file Excel để bắt đầu." : "Chưa có hồ sơ mẫu nào. Liên hệ người quản trị."));
 }
 function open(p) { project = p; changed.clear(); show("project"); draw(); }
 const compute = async () => open(await json(`/projects/${project.id}/run`, { method: "POST" }));
@@ -171,7 +176,7 @@ function draw() {
   clearTimeout(timer);
   $("name").textContent = project.ten;
   $("meta").textContent = `Phiên bản ${project.phien_ban}. ${project.ghi_chu}. ${new Date(project.luc).toLocaleString("vi-VN")}`;
-  $("export").disabled = $("report").disabled = !project.lan_chay; $("refilebox").hidden = !isAdmin();
+  $("export").disabled = $("report").disabled = !project.lan_chay; $("refilebox").hidden = !mayEdit() || backup;
   $("tabs").replaceChildren(...Object.entries(TABS).map(([k, t]) => el("button", { role: "tab", "aria-selected": String(k === tab), onclick: () => { tab = k; draw(); } }, t)));
   const run = project.lan_chay, need = NEEDS[tab];
   if (tab !== "input" && !run) return $("view").replaceChildren(el("p", {}, "Phiên bản này chưa tính. Bấm Tính để có kết quả."));
@@ -198,7 +203,7 @@ const setValues = (values) => post(`/projects/${project.id}/values`, { values })
 function source(code, label, file, app, log) {
   const s = choose(code, project.so_lieu.v[code]), name = FIELDS[code].chon.find((x) => x !== "Hồ sơ"), again = el("button", { className: "quiet", onclick: () => busy(again, "Đang gọi lại app…", compute) }, "Gọi lại");
   s.onchange = () => busy(s, "Đang tính lại…", async () => { await setValues({ [code]: s.value }); await compute(); });
-  return el("div", {}, el("p", {}, "Nguồn đang dùng: ", isAdmin() ? s : project.so_lieu.v[code]),
+  return el("div", {}, el("p", {}, "Nguồn đang dùng: ", mayEdit() ? s : project.so_lieu.v[code]),
     ...(app ? [] : [el("div", { className: "alert" }, el("p", {}, `Chưa có kết quả từ app ${name}. ${log ? log.ghi_chu : ""}`), again)]),
     table(["Nguồn", label, "Chi tiết"], [["Hồ sơ", ...file], ...(app ? [[name, ...app]] : [])]));
 }
@@ -240,7 +245,7 @@ const VIEW = {
       ...(run.results.S0.ket_qua.length ? [el("h3", {}, "Cảnh báo số liệu"), table(["Mức", "Nội dung"], pick(run.results.S0.ket_qua, "muc", "noi_dung"))] : [])];
   },
   input() {
-    const { v, status } = project.so_lieu, admin = isAdmin();
+    const { v, status } = project.so_lieu, edit = mayEdit();
     const search = el("input", { type: "search", placeholder: "Tìm theo tên hoặc mã, ví dụ đệm, fck", "aria-label": "Tìm số liệu" });
     const doubt = el("input", { type: "checkbox" }), count = el("span"), box = el("div");
     const apply = el("button", { onclick: () => busy(apply, "Đang lưu và tính lại…", async () => { open(await setValues(Object.fromEntries(changed))); await compute(); say(`Đã lưu thành phiên bản ${project.phien_ban} và tính lại.`); }) }, "Lưu và tính lại");
@@ -249,7 +254,7 @@ const VIEW = {
     const row = (k) => {
       const f = FIELDS[k], name = el("span", {}, f.ten, el("small", {}, k)), tail = [f.don_vi, state(status[k] || ""), f.ghi_chu];
       const now = changed.has(k) ? changed.get(k) : v[k];
-      if (!admin) return [name, exact(v[k]), ...tail];
+      if (!edit) return [name, exact(v[k]), ...tail];
       if (k === "dem_z") return [name, "App tự tính", ...tail];
       if (f.chon) { const s = choose(k, now); s.onchange = () => set(k, s.value); return [name, s, ...tail]; }
       const input = el("input", { className: "edit", value: exact(now), "aria-label": f.ten });
@@ -268,7 +273,7 @@ const VIEW = {
     const grid = (codes) => table(["Thông số", "Giá trị", "Đơn vị", "Trạng thái", "Nguồn, ghi chú trong file mẫu"], codes.map(row));
     const body = (i) => {
       const p = PAGES[i], parts = p.muc.flatMap((m) => [el("h3", {}, m.ten), grid(m.ma)]);
-      return [el("h2", {}, p.ten), ...parts, ...p.bang.flatMap(caseTable), ...(admin && p.bang.length ? [el("p", { className: "soft" }, "Các bảng nhiều dòng chỉ xem ở đây. Muốn sửa thì sửa trong file Excel rồi bấm Nạp lại Excel.")] : [])];
+      return [el("h2", {}, p.ten), ...parts, ...p.bang.flatMap(caseTable), ...(edit && p.bang.length ? [el("p", { className: "soft" }, "Các bảng nhiều dòng chỉ xem ở đây. Muốn sửa thì sửa trong file Excel rồi bấm Nạp lại Excel.")] : [])];
     };
     const names = PAGES.map((p) => { const n = p.muc.flatMap((m) => m.ma).filter((k) => DOUBT.includes(status[k])).length; return n ? [p.ten, el("span", { className: "badge", title: "Số ô cần xác nhận" }, String(n))] : p.ten; });
     const fill = () => {
@@ -278,7 +283,7 @@ const VIEW = {
       box.replaceChildren(...(found.length ? found.flatMap(([t, codes]) => [el("h3", {}, t), grid(codes)]) : [el("p", {}, "Không có số liệu nào khớp.")]));
     };
     search.oninput = fill; doubt.onchange = fill; note(); fill();
-    return [el("div", { className: "row tools" }, el("div", { className: "grow" }, search), el("label", { className: "check" }, doubt, "Chỉ hiện số cần xác nhận"), ...(admin ? [count, apply] : [el("span", { className: "soft" }, "Chỉ xem")])), box];
+    return [el("div", { className: "row tools" }, el("div", { className: "grow" }, search), el("label", { className: "check" }, doubt, "Chỉ hiện số cần xác nhận"), ...(edit ? [count, apply] : [el("span", { className: "soft" }, "Chỉ xem")])), box];
   },
   plan(g) {
     const v = project.so_lieu.v, { l_pd: L, b_ben: B } = v;
@@ -364,7 +369,7 @@ const VIEW = {
     const s7 = run.results.S7 || {}, real = s7.nguon === "SAP2000";
     const names = ["Chạy trên máy SAP2000", "Làm bằng tay", "Mô hình", ...(real ? ["Kiểm cân bằng"] : [])];
     const status = el("p", {}, "Nội lực đang dùng: ", state(run.log.S7.trang_thai), " " + run.log.S7.ghi_chu);
-    if (!isAdmin()) return [status, ...about(g)];           // gửi việc sang SAP2000 chỉ dành cho quản trị
+    if (!isAdmin()) return [status, ...(real ? [] : [el("p", { className: "soft" }, "Việc chạy SAP2000 do người quản trị gửi. Chưa có thì cốt thép và cọc tính theo nội lực ở sheet 15 của file Excel.")]), ...about(g)];
     const top = [status,
       ...(project.so_lieu.sap ? [clearSap()] : [])];
     return [...top, pages("sap", names, (i) => [remote, byHand, () => about(g), () => [table(["Trường hợp", "Phương", "Tổng tải (kN)", "Phản lực (kN)"], pick(s7.balance, "truong_hop", "phuong", "tai", "phan_luc")), ...s7.notes.map((x) => el("p", {}, x))]][i]())];
@@ -502,12 +507,13 @@ $("login").onsubmit = (e) => { e.preventDefault(); busy(e.submitter, "Đang đă
 $("setup").onsubmit = (e) => { e.preventDefault(); busy(e.submitter, "Đang tạo tài khoản…", async () => {
   const body = { ma: $("scode").value, ten: $("sname").value, mat_khau: same("spass", "spass2") };
   let t;
-  try { t = await post("/setup", body); } catch (e) { await hello(); if (!needAdmin) signOut(); throw e; }
+  try { t = await post("/setup", body); } catch (e) { await hello(); if (!needAdmin) { signOut(); show("login"); } throw e; }
   needAdmin = false; $("setup").reset(); await enter(t); say("Đã tạo tài khoản quản trị."); }); };
 $("password").onsubmit = (e) => { e.preventDefault(); busy(e.submitter, "Đang đổi mật khẩu…", async () => {
   const t = await post("/me/password", { cu: $("pold").value, moi: same("pnew", "pnew2") });
   $("password").reset(); await enter(t); say("Đã đổi mật khẩu. Các phiên đăng nhập khác của tài khoản này đã hết hiệu lực."); }); };
-$("logout").onclick = () => { signOut(); say(""); };
+$("logout").onclick = $("guest").onclick = () => { signOut(); busy(null, "Đang tải…", home); };
+$("signin").onclick = () => { say(""); show("login"); $("user").focus(); };
 $("mypass").onclick = () => { say(""); askPassword(`Tài khoản: ${me.ten}.`); };
 $("accounts").onclick = openUsers;
 $("pback").onclick = $("usersback").onclick = () => busy(null, "Đang tải…", home);
@@ -521,5 +527,5 @@ $("report").onclick = (e) => busy(e.target, "Đang soạn báo cáo…", () => s
 busy(null, "Đang tải…", async () => {
   // Máy chủ chạy không có mã (thử trên máy cá nhân) thì vào thẳng danh sách
   await hello();
-  if (token || !needToken) await enter(); else signOut();
+  if (needAdmin) show("setup"); else if (token || !needToken) await enter(); else await home();
 });

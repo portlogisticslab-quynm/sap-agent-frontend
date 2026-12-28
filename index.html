@@ -11,7 +11,7 @@
 <body>
 <header>
   <h1>Tính bến bệ cọc cao <small id="version"></small></h1>
-  <div class="row"><button id="machines" class="quiet" hidden>Máy SAP2000</button><button id="accounts" class="quiet" hidden>Quản lý tài khoản</button><button id="mypass" class="quiet" hidden>Đổi mật khẩu</button><button id="logout" class="quiet" hidden>Đăng xuất</button></div>
+  <div class="row"><button id="machines" class="quiet" hidden>Máy SAP2000</button><button id="accounts" class="quiet" hidden>Quản lý tài khoản</button><button id="mypass" class="quiet" hidden>Đổi mật khẩu</button><button id="logout" class="quiet" hidden>Đăng xuất</button><button id="signin" hidden>Đăng nhập</button></div>
 </header>
 <p id="backup" hidden>Máy chủ chính đang mất kết nối. Đây là máy dự phòng, chỉ xem được bản sao chép mỗi đêm; những gì mới lưu có thể chưa có ở đây.</p>
 <main>
@@ -19,7 +19,7 @@
     <h2>Đăng nhập</h2>
     <div><label for="user">Tên đăng nhập</label><input id="user" autocomplete="username" autocapitalize="none" spellcheck="false" required></div>
     <div><label for="pass">Mật khẩu</label><input id="pass" type="password" autocomplete="current-password" required></div>
-    <button>Đăng nhập</button>
+    <div class="row"><button>Đăng nhập</button><button id="guest" type="button" class="quiet">Xem hồ sơ mẫu, không đăng nhập</button></div>
     <p class="soft">Chưa có tài khoản hoặc quên mật khẩu thì liên hệ người quản trị.</p>
   </form>
   <form id="setup" class="card narrow" hidden>
@@ -47,12 +47,13 @@
   <section id="home" hidden>
     <div id="fresh" class="card">
       <h2>Hồ sơ mới</h2>
-      <p>Tải file mẫu, điền số liệu ở các ô vàng rồi nạp lại. File mẫu đang điền sẵn một bến làm ví dụ.</p>
+      <p>Tải file mẫu, điền số liệu ở các ô vàng rồi nạp lại. File mẫu đang điền sẵn một bến minh họa với số liệu giả định. Hồ sơ anh/chị tạo chỉ anh/chị và người quản trị thấy.</p>
       <div class="row">
         <button id="template" class="quiet">Tải file mẫu</button>
         <label class="button">Nạp file Excel<input id="file" type="file" accept=".xlsx"></label>
       </div>
     </div>
+    <p id="hint" class="alert note" hidden></p>
     <div class="card"><h2 id="listname">Hồ sơ đã có</h2><div id="list"></div></div>
   </section>
   <section id="sapbox" hidden>
