@@ -36,7 +36,7 @@ td.n, th.n { text-align: right; font-variant-numeric: tabular-nums; white-space:
 .edit { max-width: 200px; }
 #message { white-space: pre-line; } #message.bad { color: var(--bad); }
 svg { width: 100%; height: auto; } svg .slab { fill: #eef3f6; stroke: #93a5b3; stroke-width: .15; } svg .beam { stroke: #a9bac6; stroke-width: .35; }
-svg .rail { stroke: #ad2b1f; stroke-width: .45; } svg .pile { fill: #0b5c86; } svg .raked { fill: #e08a1e; } svg text { font-size: 2.6px; fill: #55697a; }
+svg .bollard { fill: #22313c; } svg .rail { stroke: #ad2b1f; stroke-width: .45; } svg .pile { fill: #0b5c86; } svg .raked { fill: #e08a1e; } svg text { font-size: 2.6px; fill: #55697a; }
 .cross { min-width: 760px; } .cross .water { fill: #e3f1f8; } .cross .soil { fill: #e9dfcd; stroke: #a48f6a; stroke-width: .15; } .cross .level { stroke: #5b9fc4; stroke-width: .1; stroke-dasharray: .8 .5; }
 .cross .shaft { stroke: #0b5c86; stroke-opacity: .85; } .cross .lean { stroke: #e08a1e; } .cross .cap { fill: #dbe3e9; stroke: #93a5b3; stroke-width: .08; } .cross .girder { fill: #a9bac6; } .cross .crane { fill: #ad2b1f; } .cross .deck { fill: #7d8f9d; }
 .cross .halo { paint-order: stroke; stroke: #e9dfcd; stroke-width: .5; }

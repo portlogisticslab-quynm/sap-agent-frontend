@@ -316,6 +316,7 @@ const FORCE = [["Trường hợp", "case"], ["Điểm neo", "point"], ["Dọc b�
 const TABLES = {
   ships: ["Đội tàu", [["DWT", "dwt"], ["LOA (m)", "loa"], ["LBP (m)", "lbp"], ["B (m)", "b"], ["Mớn đầy (m)", "draft"], ["Mớn dằn (m)", "draft_ballast"], ["Lượng giãn nước (t)", "disp"], ["Ce", "ce"], ["FS", "fs"]]],
   mooring_sls: ["Lực neo khi khai thác (SLS)", FORCE], mooring_uls: ["Lực neo cực hạn tại một bích (ULS)", FORCE],
+  mooring_ship: ["Tổng lực gió và dòng chảy lên tàu", [["Trường hợp", "case"], ["Dọc bến (kN)", "fx"], ["Ngang bến (kN)", "fy"]]],
   axes: ["Trục dọc", [["Trục", "name"], ["Y từ mép biển (m)", "y"], ["Dầm dọc", "beam"]]],
   sections: ["Tiết diện dầm", [["Mã", "code"], ["Tên", "name"], ["b (m)", "b"], ["h (m)", "h"]]],
   piles: ["Hàng cọc", [["Hàng", "row"], ["Trục", "axis"], ["Lệch X (m)", "dx"], ["Lệch Y (m)", "dy"], ["Đặt ở", "frames"], ["Độ xiên gốc 1:n", "rake"], ["Hướng xiên", "rake_dir"], ["D (m)", "d"], ["t (m)", "t"], ["Mặt đất (mCD)", "ground"], ["nh (kN/m³)", "nh"]]],
@@ -424,17 +425,18 @@ const VIEW = {
     const c = project.so_lieu, v = c.v, { l_pd: L, b_ben: B } = v, size = Math.max(2, L / 75);
     const names = c.axes.map((a) => { const rows = c.piles.filter((p) => p.axis === a.name).map((p) => p.row); return [a.y, rows.length === 1 && rows[0] === a.name ? a.name : `${a.name}: ${rows.join(", ") || "không có cọc"}`]; });
     const left = Math.max(...names.map((n) => n[1].length)) * size * .56 + 3;
-    const s = svg("svg", { viewBox: `${-left} ${-2.5 * size} ${L + left + 3} ${B + 5 * size}`, role: "img", "aria-label": `Mặt bằng ${g.so_coc} cọc` }, svg("rect", { x: 0, y: 0, width: L, height: B, class: "slab" }));
+    const s = svg("svg", { viewBox: `${-left} ${-4.2 * size} ${L + left + 3} ${B + 6.7 * size}`, role: "img", "aria-label": `Mặt bằng ${g.so_coc} cọc` }, svg("rect", { x: 0, y: 0, width: L, height: B, class: "slab" }));
     for (const d of g.dam) s.append(svg("line", { x1: d.x0, x2: d.x1, y1: d.y0, y2: d.y1, class: d.loai === "DCT" ? "rail" : "beam" }));
     for (const p of g.coc) s.append(svg("circle", { cx: p.x, cy: p.y, r: .55, class: p.xien_goc ? "raked" : "pile" }, svg("title", {}, `Hàng ${p.hang}, khung ${p.khung}`)));
     for (const [y, t] of names) s.append(label(-1.5, y + size * .35, t, size, "end"));
-    s.append(label(0, -size, "Phía biển", size), label(0, B + 1.6 * size, "Phía bờ", size));
+    g.bich_neo.forEach((b, i) => s.append(svg("rect", { x: b.x - .6, y: -.6, width: 1.2, height: 1.2, class: "bollard" }, svg("title", {}, `Bích ${i + 1}, khung ${b.khung}, X = ${fmt(b.x)} m`)), label(b.x, -size, String(i + 1), size, "middle")));
+    s.append(label(0, -2.7 * size, "Phía biển. Ô vuông có số là bích neo", size), label(0, B + 1.6 * size, "Phía bờ", size));
     return [el("h3", {}, "Mặt bằng cọc"), el("p", {}, `${g.so_coc} cọc, ${g.dem_va.length} đệm va, ${g.bich_neo.length} bích neo. Đường đỏ là dầm cần trục. Chấm cam là cọc xiên, mô hình ${v.xu_ly_xien === "Đúng độ xiên" ? "dựng đúng độ xiên" : "đang coi là cọc thẳng (đổi ở thẻ Số liệu, trang Bố trí cọc)"}. Bên trái là tên trục và ký hiệu các hàng cọc trên trục đó.`), el("div", { className: "scroll" }, s),
       el("h3", {}, "Mặt cắt ngang điển hình"), ...(g.mat_cat ? cross(g.mat_cat) : [el("p", {}, "Bấm Tính để vẽ mặt cắt ngang.")]),
       el("h3", {}, "Khối lượng bê tông (m³)"), table(["Phần", "Thể tích"], Object.entries(g.the_tich_be_tong))];
   },
   load(g, run) {
-    const b = run.results.berthing, m = run.results.mooring, c = project.so_lieu, v = c.v, big = Math.max(0, ...c.mooring_sls.map((x) => Math.hypot(x.tx, x.ny, x.vz)));
+    const b = run.results.berthing, m = run.results.mooring, c = project.so_lieu, v = c.v, big = g.ML.nguon === "Hồ sơ" ? g.ML.luc_lon_nhat_SLS : Math.max(0, ...c.mooring_sls.map((x) => Math.hypot(x.tx, x.ny, x.vz)));
     const w = g.WA.coc, names = { khai_thac: "Khai thác", cuc_han: "Cực hạn" }, sum = (rows) => Math.max(0, ...rows.map((x) => x.tong_kN));
     const top = b?.dem[0], K = (k) => k ? ratio(k) : "không có";
     const list = [
@@ -451,9 +453,10 @@ const VIEW = {
           el("h3", {}, "Các đệm berthing đề xuất"), table(["Hãng", "Loại", "Hấp thụ (kNm)", "Phản lực (kN)"], pick(b.dem, "hang", "ten", "E", "R"))] : []),
         el("h3", {}, "Lực đặt lên mô hình"), el("p", {}, `Đặt ở cao độ ${fmt(g.BL.z)} mCD. Mỗi trường hợp là một đệm chịu va, ma sát dọc bến theo hai chiều.`), table(["Trường hợp", "X (m)", "Fx (kN)", "Fy (kN)", "Mx (kNm)", "My (kNm)"], pick(g.BL.truong_hop, "ten", "x", "Fx", "Fy", "Mx", "My"))]],
       ["Neo tàu", () => [source("nguon_neo", "Lực lớn nhất lên một bích (kN)", [big, "Bảng lực neo khai thác trong file số liệu"], m && [m.bat_loi.Smax, `Gió ${m.bat_loi.theta_w}°, dòng chảy ${m.bat_loi.theta_c}°. ${m.ghi_chu}`], run.log.mooring),
-        el("p", {}, `Sức chịu của bích ${fmt(g.ML.suc_bich)} kN, K = ${K(g.ML.K)}.`),
-        el("h3", {}, "Khai thác (SLS)"), table(["Trường hợp", "Điểm neo", "Dọc bến Tx (kN)", "Ngang bến Ny (kN)", "Đứng Vz (kN)", "Hợp lực (kN)"], g.ML.SLS.map((x) => [x.case, x.point, x.tx, x.ny, x.vz, Math.hypot(x.tx, x.ny, x.vz)])),
-        el("h3", {}, "Cực hạn (ULS), tại một bích"), el("p", {}, `Đặt lần lượt vào ${g.ML.vi_tri.length} bích, hai chiều dọc bến, thành ${g.ML.ULS.length} trường hợp.`), table(["Trường hợp", "Dọc bến Tx (kN)", "Ngang bến Ny (kN)", "Đứng Vz (kN)", "Hợp lực (kN)"], c.mooring_uls.map((x) => [x.point, x.tx, x.ny, x.vz, Math.hypot(x.tx, x.ny, x.vz)]))]],
+        el("p", {}, `Sức chịu của bích ${fmt(g.ML.suc_bich)} kN, K = ${K(g.ML.K)}.`), ...(g.ML.canh_bao || []).map((t) => el("p", { className: "error" }, t)),
+        ...(g.ML.nhom ? [el("h3", {}, "Tổng lực của nhóm bích so với lực lên tàu"), el("p", {}, `Tổng lực ngang bến của các dây phải bằng lực gió và dòng chảy lên tàu. Bảng lực neo thấp hơn thì app tăng mọi dây theo cùng hệ số. Cân bằng dọc bến: ${v.neo_doc.toLowerCase()}.`), table(["Trường hợp", "Số bích", "Hệ số tăng", "Tổng ngang bến (kN)", "Lực ngang lên tàu (kN)", "Tổng dọc bến (kN)", "Lực dọc lên tàu (kN)", "Lực lớn nhất một bích (kN)"], pick(g.ML.nhom, "ten", "so_bich", "he_so", "Fy", "tau_Fy", "Fx", "tau_Fx", "lon_nhat"))] : [el("p", {}, "Kết quả này tính bằng bản cũ. Bấm Tính để xem tổng lực của nhóm bích.")]),
+        el("h3", {}, "Khai thác (SLS)"), el("p", {}, "Dấu của Tx là chiều kéo dọc bến: dương về phía X tăng, âm về phía X = 0. App tính thêm trường hợp đảo toàn bộ chiều dọc bến." + (g.ML.nguon === "mooringloads" ? " Bảng là vị trí tàu đầu tiên; nhóm bích được trượt dọc phân đoạn." : "")), table(["Trường hợp", "Bích số", "Khung", "X (m)", "Dọc bến Tx (kN)", "Ngang bến Ny (kN)", "Đứng Vz (kN)", "Hợp lực (kN)"], g.ML.SLS.map((x) => [x.case, x.point, x.khung ?? null, x.x ?? null, x.tx, x.ny, x.vz, Math.hypot(x.tx, x.ny, x.vz)])),
+        el("h3", {}, "Cực hạn (ULS), tại một bích"), el("p", {}, `Đặt lần lượt vào ${g.ML.vi_tri.length} bích, hai chiều dọc bến, thành ${g.ML.ULS.length} trường hợp. ULS còn xét cả nhóm bích ở trên, với cùng hệ số tải trọng, rồi lấy bao.`), table(["Trường hợp", "Dọc bến Tx (kN)", "Ngang bến Ny (kN)", "Đứng Vz (kN)", "Hợp lực (kN)"], c.mooring_uls.map((x) => [x.point, x.tx, x.ny, x.vz, Math.hypot(x.tx, x.ny, x.vz)]))]],
       ["Bản thân", () => [table(["Thành phần", "Tổng (kN)"], [...Object.entries(g.SW.tong_kN), ["Tổng, chưa kể cọc và hà bám", g.SW.tong_chung_kN]])]],
       ["Hàng hóa", () => [table(["Sơ đồ", "Số ô tải", "Tổng (kN)"], g.LL.map((p) => [p.ten, p.o_tai.length, p.tong_kN]))]],
       ["Cần trục", () => [el("p", {}, `Quét ${g.CR.vi_tri_quet.length} vị trí. ${g.CR.canh_bao.join(" ")}`), table(["Trạng thái", "Ray biển (kN mỗi bánh)", "Ray bờ (kN mỗi bánh)"], [["Khai thác", g.CR.khai_thac.bien, g.CR.khai_thac.bo], ["Bão", g.CR.bao.bien, g.CR.bao.bo], ["Tựa thường xuyên", g.CR.QP_banh, g.CR.QP_banh]])]],
