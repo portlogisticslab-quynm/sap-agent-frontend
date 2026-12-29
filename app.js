@@ -5,7 +5,7 @@ let token = sessionStorage.getItem("saap") || "", project = null, tab = "sum", n
 // Chỉ để ẩn nút; quyền thật do máy chủ kiểm. me là null khi khách xem mà không đăng nhập
 const isAdmin = () => me?.quyen === "Quản trị", mayCreate = () => !!me?.tao_ho_so && !backup;
 const mayEdit = () => isAdmin() || !!project?.sua;
-const changed = new Map(), page = { input: 0, load: 0, rc: 0, cap: 0, sap: 0, link: 0 };   // số liệu sửa chưa lưu; trang đang mở của từng thẻ
+const changed = new Map(), page = { input: 0, load: 0, rc: 0, cap: 0, sap: 0, link: 0, env: 0 };   // số liệu sửa chưa lưu; trang đang mở của từng thẻ
 
 // Mọi nội dung đi qua textContent, nên chữ trong file người dùng không thể thành mã
 function el(tag, props = {}, ...kids) {
@@ -181,7 +181,7 @@ async function load(id) {
   else if (old) { say("Đang tính lại bằng bản app mới…"); await compute(); say("Đã tính lại bằng bản app mới. Số liệu của hồ sơ giữ nguyên."); }
 }
 
-const TABS = { sum: "Tổng hợp", input: "Số liệu", plan: "Mặt bằng", load: "Tải trọng", combo: "Tổ hợp", rc: "Cốt thép", cap: "Sức chịu tải cọc", pile: "Kiểm tra cọc", sap: "Mô hình và nội lực", step: "Các bước" };
+const TABS = { sum: "Tổng hợp", input: "Số liệu", plan: "Mặt bằng", load: "Tải trọng", combo: "Tổ hợp", rc: "Cốt thép", cap: "Sức chịu tải cọc", pile: "Kiểm tra cọc", sap: "Mô hình và nội lực", env: "Biểu đồ bao nội lực", step: "Các bước" };
 const NEEDS = { sum: "S10", plan: "S2", load: "S4", combo: "S5", rc: "S8", cap: "S9A", pile: "S9", sap: "S6" };
 
 function draw() {
@@ -219,6 +219,85 @@ function nm(pts, dots, label) {
     svg("polyline", { points: pts.map((p) => X(p[1]) + "," + Y(p[0])).join(" "), class: "curve" }), ...dots.map((x) => svg("circle", { cx: X(x.M), cy: Y(x.N), r: 4, class: "pt" })));
   for (const [x, y, t] of [[4, 24, fmt(Math.round(hi))], [4, Y(0) + 4, "0 kN"], [4, H - 32, fmt(Math.round(lo))], [W - 130, H - 8, `M đến ${fmt(Math.round(mx))} kNm`]]) { const l = svg("text", { x, y }); l.textContent = t; c.append(l); }
   return c;
+}
+
+// ---- Biểu đồ bao nội lực
+const beamName = (t) => t === "DN" ? "Dầm ngang" : `${t.startsWith("DCT") ? "Dầm cần trục" : "Dầm dọc"} ${t.slice(t.indexOf("-") + 1)}`;
+const ticks = (lo, hi, n) => { const raw = (hi - lo) / n, p = 10 ** Math.floor(Math.log10(raw)), d = [1, 2, 5, 10].find((k) => k * p >= raw) * p, out = []; for (let x = Math.ceil(lo / d) * d; x <= hi + 1e-9; x += d) out.push(Math.round(x * 1e6) / 1e6); return out; };
+const mark = (x, y, t, props = {}) => { const e = svg("text", { x, y, ...props }); e.textContent = t; return e; };
+const whole = (x) => fmt(Math.round(x) || 0).replace("-", "−");
+const legend = () => el("p", { className: "legend" }, el("span", { className: "key uls" }), "ULS, lớn nhất của mọi tổ hợp cực hạn", el("span", { className: "key sls" }), "SLS");
+// Trị lớn nhất, nhỏ nhất và chỗ xảy ra
+const peak = (line, state, key, sign) => { const v = line[state][key]; let k = 0; v.forEach((x, i) => { if (x * sign > v[k] * sign) k = i; }); return [v[k], line.s[k]]; };
+
+// Bao dọc dầm. down: trị dương vẽ xuống dưới, để mô men nằm về phía thớ căng
+function beamChart(line, q, unit, axis, supports, down) {
+  const W = 1000, H = 300, L = 66, R = 14, T = 16, B = 34, lo = line.uls[q + "_min"], hi = line.uls[q + "_max"], s = line.s, end = s[s.length - 1];
+  const top = Math.max(...hi, 0) * 1.12 || 1, low = Math.min(...lo, 0) * 1.12, X = (x) => L + (x - s[0]) / (end - s[0]) * (W - L - R), Y = (v) => down ? T + (v - low) / (top - low) * (H - T - B) : T + (top - v) / (top - low) * (H - T - B);
+  const path = (v) => v.map((y, i) => `${X(s[i]).toFixed(1)},${Y(y).toFixed(1)}`), c = svg("svg", { viewBox: `0 0 ${W} ${H}`, class: "env", role: "img", "aria-label": `Bao ${q === "M" ? "mô men" : "lực cắt"} dọc ${beamName(line.ten).toLowerCase()}` });
+  for (const v of ticks(low, top, 6)) c.append(svg("line", { x1: L, x2: W - R, y1: Y(v), y2: Y(v), class: "grid" }), mark(L - 6, Y(v) + 4, whole(v), { "text-anchor": "end" }));
+  for (const x of ticks(s[0], end, 10)) c.append(mark(X(x), H - 8, fmt(x), { "text-anchor": "middle" }));
+  c.append(svg("polygon", { points: [...path(hi), ...path(lo).reverse()].join(" "), class: "band" }), svg("line", { x1: L, x2: W - R, y1: Y(0), y2: Y(0), class: "axis" }));
+  for (const k of ["_min", "_max"]) c.append(svg("polyline", { points: path(line.uls[q + k]).join(" "), class: "uls" }), svg("polyline", { points: path(line.sls[q + k]).join(" "), class: "sls" }));
+  for (const x of supports) c.append(svg("path", { d: `M${X(x)} ${Y(0)}l-4 8h8z`, class: "support" }));
+  for (const [k, sign] of [["_max", 1], ["_min", -1]]) { const [v, x] = peak(line, "uls", q + k, sign), under = down === (sign > 0); c.append(svg("circle", { cx: X(x), cy: Y(v), r: 4, class: "top" }), mark(Math.min(Math.max(X(x), L + 24), W - R - 24), Y(v) + (under ? 17 : -8), whole(v), { "text-anchor": "middle", class: "value" })); }
+  const at = svg("line", { y1: T, y2: H - B, class: "cursor", visibility: "hidden" }), read = el("p", { className: "read" }, `Rê chuột hoặc chạm vào hình để xem trị số tại từng điểm.`);
+  c.append(at);
+  c.addEventListener("pointermove", (e) => {
+    const box = c.getBoundingClientRect(), x = s[0] + ((e.clientX - box.left) / box.width * W - L) / (W - L - R) * (end - s[0]);
+    let k = 0; s.forEach((v, i) => { if (Math.abs(v - x) < Math.abs(s[k] - x)) k = i; });
+    const same = s.map((v, i) => i).filter((i) => s[i] === s[k]), get = (st) => `${whole(Math.min(...same.map((i) => line[st][q + "_min"][i])))} đến ${whole(Math.max(...same.map((i) => line[st][q + "_max"][i])))}`;
+    at.setAttribute("x1", X(s[k])); at.setAttribute("x2", X(s[k])); at.setAttribute("visibility", "visible");
+    read.textContent = `${axis} = ${fmt(s[k])} m. ULS: ${get("uls")} ${unit}. SLS: ${get("sls")} ${unit}.`;
+  });
+  return el("div", {}, el("div", { className: "scroll" }, c), read);
+}
+
+// Bao dọc cọc: ba hình cạnh nhau, chung trục cao độ
+function pileChart(line, ground) {
+  const P = 300, H = 440, L = 62, T = 40, B = 34, z = line.s, zt = Math.max(...z), zb = Math.min(...z), Y = (v) => T + (zt - v) / (zt - zb) * (H - T - B);
+  const show = [["N", "N (kN, nén dương)", ["N_min", "N_max"]], ["M", "M (kNm)", ["M"]], ...(line.uls.V ? [["V", "V (kN)", ["V"]]] : [])], W = L + show.length * P;
+  const c = svg("svg", { viewBox: `0 0 ${W} ${H}`, class: "env", role: "img", "aria-label": `Bao nội lực dọc cọc hàng ${line.ten}` });
+  c.style.maxWidth = `${W}px`; c.style.minWidth = `${Math.min(W, 640)}px`;
+  for (const v of ticks(zb, zt, 7)) c.append(svg("line", { x1: L, x2: W - 10, y1: Y(v), y2: Y(v), class: "grid" }), mark(L - 6, Y(v) + 4, fmt(v).replace("-", "−"), { "text-anchor": "end" }));
+  c.append(mark(4, 16, "Cao độ (mCD)"));
+  if (ground < zt && ground > zb) c.append(svg("line", { x1: L, x2: W - 10, y1: Y(ground), y2: Y(ground), class: "ground" }), mark(W - 12, Y(ground) - 5, `Mặt đất ${fmt(ground).replace("-", "−")}`, { "text-anchor": "end" }));
+  show.forEach(([, title, keys], n) => {
+    const x0 = L + n * P + 14, x1 = x0 + P - 44, all = keys.flatMap((k) => line.uls[k]), hi = Math.max(...all, 0) * 1.1 || 1, lo = Math.min(...all, 0) * 1.1, X = (v) => x0 + (v - lo) / (hi - lo) * (x1 - x0), path = (v) => v.map((y, i) => `${X(y).toFixed(1)},${Y(z[i]).toFixed(1)}`);
+    c.append(mark((x0 + x1) / 2, 16, title, { "text-anchor": "middle", class: "value" }), svg("polygon", { points: [...path(line.uls[keys[keys.length - 1]]), ...(keys[1] ? path(line.uls[keys[0]]).reverse() : [`${X(0)},${Y(zb)}`, `${X(0)},${Y(zt)}`])].join(" "), class: "band" }),
+      svg("line", { x1: X(0), x2: X(0), y1: T, y2: H - B, class: "axis" }));
+    for (const v of ticks(lo, hi, 4)) c.append(mark(X(v), H - 12, whole(v), { "text-anchor": "middle" }));
+    for (const k of keys) c.append(svg("polyline", { points: path(line.uls[k]).join(" "), class: "uls" }), svg("polyline", { points: path(line.sls[k]).join(" "), class: "sls" }));
+  });
+  return el("div", { className: "scroll" }, c);
+}
+
+function envelopes(run) {
+  const s7 = run.results.S7 || {}, lines = s7.lines || [], piles = lines.filter((x) => x.loai === "coc"), beams = lines.filter((x) => x.loai === "dam"), g = run.results.S2;
+  const go = el("button", { onclick: () => { tab = "sap"; draw(); } }, "Mở thẻ Mô hình và nội lực");
+  if (!s7.nguon || s7.nguon === "Hồ sơ") return [el("p", {}, "Chưa có biểu đồ, vì hồ sơ này chưa có kết quả mô hình. Tính bằng OpenSees hoặc SAP2000 rồi quay lại thẻ này."), go];
+  if (!lines.length) return [el("p", {}, `Kết quả ${s7.nguon} này chạy trước bản 3.12, khi app chỉ lưu trị lớn nhất tại vị trí kiểm tra. ${mayEdit() ? "Chạy lại mô hình một lần để có biểu đồ bao." : "Chủ hồ sơ cần chạy lại mô hình một lần để có biểu đồ bao."}`), go];
+  const f = (t) => el("p", { className: "soft" }, t);
+  const beam = (line) => {
+    const cross = line.ten === "DN", b = g.dam.find((x) => x.ten === line.ten), axis = cross ? "Y" : "X";
+    const at = [...new Set(cross ? project.so_lieu.axes.map((a) => a.y) : g.coc.filter((p) => Math.abs(p.y - b.y0) < 1.6).map((p) => p.x))];
+    const row = (t, q, k, sign) => { const [a, x] = peak(line, "uls", q + k, sign), [c, y] = peak(line, "sls", q + k, sign); return [t, Math.round(a), x, Math.round(c), y]; };
+    return [el("h3", {}, beamName(line.ten) + (cross ? ", bao của mọi khung" : "")), legend(),
+      el("h4", {}, "Mô men (kNm)"), beamChart(line, "M", "kNm", axis, at, true), el("h4", {}, "Lực cắt (kN)"), beamChart(line, "V", "kN", axis, at, false),
+      table(["Trị lớn nhất", "ULS", `Tại ${axis} (m)`, "SLS", `Tại ${axis} (m) `], [row("Mô men căng thớ dưới (kNm)", "M", "_max", 1), row("Mô men căng thớ trên (kNm)", "M", "_min", -1), row("Lực cắt dương (kN)", "V", "_max", 1), row("Lực cắt âm (kN)", "V", "_min", -1)]),
+      f(`Mô men dương căng thớ dưới và vẽ xuống dưới. Tam giác là ${cross ? "các trục dọc" : "hàng cọc đỡ dầm"}. ${cross ? "Mỗi điểm là trị lớn nhất trong mọi dầm ngang ở cùng Y, nên không phải biểu đồ của riêng một khung. " : ""}Các trị trên đường bao không xảy ra cùng lúc.`)];
+  };
+  const pile = () => {
+    const most = piles.reduce((a, b) => Math.max(...b.uls.N_max) > Math.max(...a.uls.N_max) ? b : a), box = el("div", {}), pick2 = el("select", { className: "edit", "aria-label": "Hàng cọc" }, ...piles.map((x) => el("option", { value: x.ten, selected: x === most }, x.ten)));
+    const show = () => { const x = piles.find((y) => y.ten === pick2.value), cut = (g.mat_cat?.coc || []).find((y) => y.hang === x.ten); box.replaceChildren(pileChart(x, cut ? cut.dat : NaN)); };
+    pick2.onchange = show; show();
+    const top = (x, st, k) => Math.round(Math.max(...x[st][k])), up = (x, st) => Math.round(Math.max(0, -Math.min(...x[st].N_min)));
+    return [el("h3", {}, "Cọc"), el("p", {}, "Hàng cọc: ", pick2), legend(), box,
+      table(["Hàng", "Nén ULS (kN)", "Nhổ ULS (kN)", "M ULS (kNm)", "V ULS (kN)", "Nén SLS (kN)", "Nhổ SLS (kN)", "M SLS (kNm)"], piles.map((x) => [x.ten, top(x, "uls", "N_max"), up(x, "uls"), top(x, "uls", "M"), x.uls.V ? top(x, "uls", "V") : null, top(x, "sls", "N_max"), up(x, "sls"), top(x, "sls", "M")])),
+      f("Mỗi đường là bao của mọi cọc trong hàng, chưa cộng trọng lượng cọc. M và V là căn tổng bình phương của trị lớn nhất hai phương nên không có dấu. Thẻ Kiểm tra cọc ghép hai trị lớn nhất trên cả chiều dài cọc, nên mô men ở đó có thể lớn hơn một chút."),
+      ...(piles[0].uls.V ? [] : [f("Không có lực cắt của cọc vì kết quả thiếu cột V3. Tải lại chương trình nối ở thẻ Mô hình và nội lực, hoặc xuất bảng Element Forces đủ cột.")])];
+  };
+  return [el("p", {}, FROM[s7.nguon]), pages("env", [...beams.map((x) => beamName(x.ten)), "Cọc"], (i) => i < beams.length ? beam(beams[i]) : pile())];
 }
 
 // Hai nguồn lực đặt cạnh nhau; đổi nguồn là tạo phiên bản mới rồi tính lại
@@ -460,6 +539,7 @@ const VIEW = {
       ...(project.so_lieu.sap ? [clearSap()] : [])];
     return [...top, pages("sap", names, (i) => [openSees, () => remote(), byHand, () => about(g), () => bases(run), () => [table(["Trường hợp", "Phương", "Tổng tải (kN)", "Phản lực (kN)"], pick(s7.balance, "truong_hop", "phuong", "tai", "phan_luc")), ...s7.notes.map((x) => el("p", {}, x))]][i]())];
   },
+  env: (_, run) => envelopes(run),
   step: (log) => [table(["Bước", "Tên", "Trạng thái", "Ghi chú"], Object.entries(log).map(([k, x]) => [k, x.ten, state(x.trang_thai), (x.dung_lai ? "Dùng lại kết quả cũ, đầu vào không đổi. " : "") + (x.ghi_chu || "")]))],
 };
 
