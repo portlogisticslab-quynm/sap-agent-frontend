@@ -74,3 +74,4 @@ td .row { flex-wrap: nowrap; } td .row button { white-space: nowrap; }
 .sizes { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 16px; } fieldset { border: 1px solid var(--line); border-radius: 6px; padding: 8px 12px; margin: 0; min-width: 0; } legend { font-weight: 600; padding: 0 6px; }
 .size { padding: 6px; border-radius: 6px; } .size label { display: grid; grid-template-columns: 1fr 110px; gap: 8px; align-items: center; } .size small { color: var(--soft); display: block; }
 .doubt { background: #fff3d6; } .wrong { outline: 2px solid var(--bad); } .fill input, .fill select { min-width: 74px; padding: 4px 6px; } .fill select { min-width: 130px; } .fill td:last-child { white-space: nowrap; }
+.wide table { min-width: 660px; } .wide button { white-space: nowrap; }

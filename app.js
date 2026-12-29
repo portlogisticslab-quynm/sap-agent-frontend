@@ -181,7 +181,7 @@ async function load(id) {
   else if (old) { say("Đang tính lại bằng bản app mới…"); await compute(); say("Đã tính lại bằng bản app mới. Số liệu của hồ sơ giữ nguyên."); }
 }
 
-const TABS = { sum: "Tổng hợp", input: "Số liệu", plan: "Mặt bằng", load: "Tải trọng", combo: "Tổ hợp", rc: "Cốt thép", cap: "Sức chịu tải cọc", pile: "Kiểm tra cọc", sap: "Mô hình và nội lực", env: "Biểu đồ bao nội lực", step: "Các bước" };
+const TABS = { sum: "Tổng hợp", input: "Số liệu", plan: "Mặt bằng", load: "Tải trọng", combo: "Tổ hợp", rc: "Cốt thép", cap: "Sức chịu tải cọc", pile: "Kiểm tra cọc", sap: "Mô hình và nội lực", env: "Biểu đồ bao nội lực", opt: "Tính tối ưu", step: "Các bước" };
 const NEEDS = { sum: "S10", plan: "S2", load: "S4", combo: "S5", rc: "S8", cap: "S9A", pile: "S9", sap: "S6" };
 
 function draw() {
@@ -191,11 +191,11 @@ function draw() {
   $("export").disabled = $("report").disabled = !project.lan_chay; $("refilebox").hidden = !mayEdit() || backup;
   $("tabs").replaceChildren(...Object.entries(TABS).map(([k, t]) => el("button", { role: "tab", "aria-selected": String(k === tab), onclick: () => { tab = k; draw(); } }, t)));
   const run = project.lan_chay, need = NEEDS[tab];
-  if (tab !== "input" && !run) return $("view").replaceChildren(el("p", {}, "Phiên bản này chưa tính. Bấm Tính để có kết quả."));
+  if (tab !== "input" && tab !== "opt" && !run) return $("view").replaceChildren(el("p", {}, "Phiên bản này chưa tính. Bấm Tính để có kết quả."));
   // Nguồn lực đang chọn bị lỗi thì cho đổi nguồn ngay tại đây
   const v = project.so_lieu.v, stuck = tab === "load" && run && !run.results.S4 ? [["nguon_va", "Phản lực đệm (kN)", [v.dem_r, v.dem_loai], run.log.berthing], ["nguon_neo", "Lực lên một bích (kN)", [null, "Bảng lực neo trong file số liệu"], run.log.mooring]].filter(([k]) => v[k] !== "Hồ sơ") : [];
   if (need && !run.results[need]) return $("view").replaceChildren(...stuck.map(([k, t, file, log]) => source(k, t, file, null, log)), el("p", { className: "s-bad" }, `Chưa có kết quả bước ${need}: ${run.log[need].ghi_chu}`), ...VIEW.step(run.log));
-  try { $("view").replaceChildren(...VIEW[tab](tab === "step" ? run.log : tab === "input" ? null : run.results[need], run)); }
+  try { $("view").replaceChildren(...VIEW[tab](tab === "step" ? run.log : tab === "input" || tab === "opt" ? null : run.results[need], run)); }
   catch (e) { $("view").replaceChildren(el("p", { className: "s-bad" }, `Không hiện được thẻ này (${e.message}). Bấm Tính để tính lại; nếu vẫn lỗi, gửi dòng này cho người phát triển.`)); }
 }
 
@@ -326,6 +326,9 @@ const TABLES = {
   layers: ["Địa tầng", [["Hố", "bh"], ["Lớp", "layer"], ["Đáy lớp (mCD)", "bottom"]]],
   strips: ["Dải tải ngang bến", [["Dải", "name"], ["Y đầu (m)", "y0"], ["Y cuối (m)", "y1"], ["q (kN/m²)", "q"]]],
   patterns: ["Sơ đồ xếp tải", [["Sơ đồ", "name"], ["Dọc bến", "along"], ["Ngang bến", "across"]]],
+  scope_ranges: ["Biến được đổi khi tính tối ưu", [["Biến", "name"], ["Nhỏ nhất (m)", "lo"], ["Lớn nhất (m)", "hi"], ["Bước (m)", "step"]]],
+  scope_piles: ["Loại cọc được chọn", [["Loại cọc", "name"], ["D (mm)", "d"], ["t (mm)", "t"], ["Được dùng", "use"]]],
+  scope_bars: ["Thép lõi đầu cọc được chọn", [["Thép lõi", "bars"], ["Được dùng", "use"]]],
 };
 function caseTable(key) {
   const c = project.so_lieu, loads = Object.keys(LOAD_NAMES);
@@ -543,6 +546,7 @@ const VIEW = {
     return [...top, pages("sap", names, (i) => [openSees, () => remote(), byHand, () => about(g), () => bases(run), () => [table(["Trường hợp", "Phương", "Tổng tải (kN)", "Phản lực (kN)"], pick(s7.balance, "truong_hop", "phuong", "tai", "phan_luc")), ...s7.notes.map((x) => el("p", {}, x))]][i]())];
   },
   env: (_, run) => envelopes(run),
+  opt: () => optimiser(),
   step: (log) => [table(["Bước", "Tên", "Trạng thái", "Ghi chú"], Object.entries(log).map(([k, x]) => [k, x.ten, state(x.trang_thai), (x.dung_lai ? "Dùng lại kết quả cũ, đầu vào không đổi. " : "") + (x.ghi_chu || "")]))],
 };
 
@@ -601,6 +605,48 @@ function openSees() {
     ...(solver ? remote(true) : [el("p", { className: "s-bad" }, backup ? "Máy dự phòng chỉ cho xem nên không giải mô hình được. Chờ máy chủ chính chạy lại." : "Bản app này không kèm OpenSees. Dùng app tại sap-agent.ose.vn.")]),
     el("div", { className: "alert" }, el("p", {}, "Kết quả OpenSees dùng để tính sơ bộ và học tập. Phân tích đàn hồi tuyến tính, chưa đối chiếu với SAP2000 thật. Khi có SAP2000, chạy lại ở trang Chạy trên máy SAP2000; kết quả mới sẽ thay kết quả này.")),
     el("p", { className: "soft" }, "OpenSees là phần mềm của Đại học California, Berkeley, © The Regents of the University of California, chạy qua OpenSeesPy. App dùng cho giảng dạy, phi thương mại. ", el("a", { href: "https://opensees.berkeley.edu/OpenSees/copyright.php", target: "_blank", rel: "noopener" }, "Điều khoản sử dụng"))];
+}
+
+// ---- Tính tối ưu: máy chủ chạy nhiều vòng, trang này chỉ theo dõi và cho chọn phương án
+function optimiser() {
+  const box = el("div", { className: "wide" }, el("p", {}, "Đang tải…")), pid = project.id, url = `/projects/${pid}/optimise`, TONES = { "Đạt": "ok", "Không đạt": "bad" };
+  const intro = el("p", {}, "App đổi tiết diện dầm, cỡ cọc, chiều dài cọc và thép lõi đầu cọc theo quy tắc kỹ thuật, giải lại mô hình bằng OpenSees sau mỗi lần đổi, tối đa 8 vòng. Mục tiêu là mọi K đạt mức dự trữ với ít bê tông nhất. Phạm vi được đổi nằm ở thẻ Số liệu, trang Phạm vi tính tối ưu. Hồ sơ này không bị thay đổi.");
+  const refresh = async () => {
+    clearTimeout(timer);
+    let o;
+    try { o = await json(url); }
+    catch (e) { box.replaceChildren(el("p", { className: "s-bad" }, `Chưa xem được trạng thái: ${e.message}`)); if (box.isConnected) timer = setTimeout(refresh, 5000); return; }
+    if (!box.isConnected || project.id !== pid) return;
+    const live = o && o.trang_thai === "Đang chạy", send = (path, text) => (e) => busy(e.target, text, async () => { await post(path); await refresh(); });
+    const buttons = live ? (o.huy ? [el("button", { className: "quiet", onclick: send(url + "/cancel", "Đang hủy…") }, "Hủy lần tính này")] : [])
+      : !mayCreate() ? [el("span", { className: "soft" }, backup ? "Máy dự phòng chỉ cho xem. Chờ máy chủ chính chạy lại." : !me ? "Khách chỉ xem được kết quả đã có. Đăng nhập để tính tối ưu." : "Tài khoản này chưa được cấp quyền tạo hồ sơ nên chỉ xem được kết quả.")]
+      : !solver ? [el("span", { className: "s-bad" }, "Bản app này không kèm OpenSees nên không tính tối ưu được. Dùng app tại sap-agent.ose.vn.")]
+      : o && o.trang_thai === "Xong" && !o.cu ? [] : [el("button", { onclick: send(url, "Đang gửi…") }, o ? "Tính tối ưu lại" : "Bắt đầu tính tối ưu"), el("span", { className: "soft" }, "Bến nhỏ mất vài phút, bến lớn có thể 20 phút. Có thể đóng trang, kết quả vẫn được lưu.")];
+    box.replaceChildren(el("div", { className: "row" }, ...buttons), ...(o ? rounds(o, live) : []));
+    if (live) timer = setTimeout(refresh, 5000);
+  };
+  const rounds = (o, live) => {
+    const all = o.vong, name = (r) => r.vong ? `Vòng ${r.vong}` : "Gốc", bad = (r) => r.diem[0], low = (r) => r.diem[1] - r.diem[0];
+    const out = [el("p", { className: "gap" }, state(o.trang_thai), " " + o.noi_dung)];
+    if (o.cu) out.push(el("p", { className: "s-warn" }, "Hồ sơ hoặc app đã đổi sau lần tính này. Kết quả dưới đây là của phiên bản cũ."));
+    if (!all.length) return out;
+    const best = all.find((r) => r.vong === o.de_xuat), last = best || all[all.length - 1];
+    if (best) out.push(el("div", { className: "alert note" }, el("p", {}, best.vong ? `App đề xuất vòng ${best.vong}: ${bad(best)} điều kiện không đạt, ${low(best)} điều kiện thiếu dự trữ. Thiết kế gốc có ${bad(all[0])} và ${low(all[0])}.` : "Không vòng nào tốt hơn thiết kế gốc theo quy tắc xếp hạng của app."),
+      el("p", {}, "Thứ tự xếp hạng: ít điều kiện không đạt nhất, rồi ít điều kiện thiếu dự trữ nhất, rồi ít bê tông nhất. Anh/chị chọn được bất kỳ vòng nào.")));
+    out.push(el("h3", {}, "So sánh các vòng"), table(["Phương án", "K nhỏ nhất", "Không đạt", "Thiếu dự trữ", "Bê tông bản, dầm (m³)", "Bê tông cọc (m³)", "Tổng chiều dài cọc (m)", ""], all.map((r) => [name(r), Math.min(...r.kiem_tra.filter((x) => x.K !== null).map((x) => x.K)), bad(r), low(r), Math.round(r.khoi_luong.be_tong_ban_dam), Math.round(r.khoi_luong.be_tong_coc), Math.round(r.khoi_luong.tong_dai_coc),
+      r.vong && !live && mayCreate() ? el("button", { className: "quiet mini", onclick: (e) => busy(e.target, "Đang tạo hồ sơ mới…", async () => { const x = await post(`${url}/${r.vong}/apply`); tab = "sum"; await load(x.id); say(`Đã tạo hồ sơ mới từ vòng ${r.vong}. Hồ sơ gốc giữ nguyên.`); }) }, "Duyệt, tạo hồ sơ mới") : ""])));
+    if (all[0].khoi_luong) out.push(el("p", { className: "soft" }, "Tổng chiều dài cọc lấy số cọc nhân chiều dài trung bình của các hố khoan. Bê tông chưa gồm đài cọc và lõi đầu cọc."));
+    if (all.length > 1) out.push(el("h3", {}, "Mỗi vòng đổi gì, vì sao"), table(["Vòng", "Biến", "Từ", "Thành", "Lý do"], all.flatMap((r) => r.thay_doi.map((x, i) => [i ? "" : String(r.vong), x.bien, x.tu, x.den, x.ly_do]))));
+    out.push(el("h3", {}, "Thiết kế của từng vòng"), table(["Biến", ...all.map(name)], Object.keys(all[0].thiet_ke).map((k) => [k, ...all.map((r, i) => i && r.thiet_ke[k] !== all[i - 1].thiet_ke[k] ? el("strong", {}, r.thiet_ke[k]) : r.thiet_ke[k])])));
+    const keys = [...new Set(all.flatMap((r) => r.kiem_tra.filter((x) => x.K !== null).map((x) => `${x.nhom}: ${x.ten}`)))];
+    out.push(el("h3", {}, "Hệ số dự trữ K của từng vòng"), el("p", {}, `K = giới hạn ÷ giá trị. Đỏ là không đạt (dưới 1), vàng là thiếu dự trữ (dưới ${fmt(project.so_lieu.v.k_min)}) hoặc chưa kết luận.`),
+      table(["Điều kiện", ...all.map(name)], keys.map((k) => [k, ...all.map((r) => { const x = r.kiem_tra.find((y) => `${y.nhom}: ${y.ten}` === k && y.K !== null); return x ? el("span", { className: "s s-" + (TONES[x.trang_thai] || "warn") }, ratio(x.K)) : ""; })])));
+    if (last.con_thieu.length) out.push(el("h3", {}, `${name(last)}: điều kiện còn thiếu và hướng xử lý`), el("ul", {}, ...last.con_thieu.map((x) => el("li", {}, x))));
+    out.push(el("h3", {}, "Phạm vi và giả định"), el("ul", {}, ...o.ghi_chu.map((x) => el("li", {}, x)), el("li", {}, "Kết quả giải bằng OpenSees, đàn hồi tuyến tính, chưa đối chiếu với SAP2000. Người có thẩm quyền phải kiểm tra trước khi dùng cho công trình thật.")));
+    return out;
+  };
+  queueMicrotask(refresh);
+  return [intro, box];
 }
 
 // Gửi mô hình đi giải và theo dõi. Hỏi lại mỗi 5 giây khi trang này còn mở. here: giải bằng OpenSees trên máy chủ
@@ -726,6 +772,7 @@ $("machines").onclick = openMachines;
 $("sapback").onclick = () => busy(null, "Đang tải…", home);
 $("back").onclick = () => busy(null, "Đang tải…", home);
 $("run").onclick = (e) => busy(e.target, "Đang tính…", async () => { tab = "sum"; open(await json(`/projects/${project.id}/run`, { method: "POST" })); });
+$("optimise").onclick = () => { tab = "opt"; draw(); };
 $("export").onclick = (e) => busy(e.target, "Đang xuất…", () => save(`/projects/${project.id}/export`, `ket-qua-v${project.phien_ban}.xlsx`));
 $("report").onclick = (e) => busy(e.target, "Đang soạn báo cáo…", () => save(`/projects/${project.id}/report.docx`, `bao-cao-v${project.phien_ban}.docx`));
 busy(null, "Đang tải…", async () => {
