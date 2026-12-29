@@ -79,7 +79,7 @@ async function busy(button, text, work) {
   finally { if (button) button.disabled = false; }
 }
 function show(id) { clearTimeout(timer); 
-  for (const x of ["login", "setup", "password", "home", "sapbox", "users", "project"]) $(x).hidden = x !== id;
+  for (const x of ["login", "setup", "password", "home", "sapbox", "users", "drawing", "project"]) $(x).hidden = x !== id;
   const inside = !["login", "setup"].includes(id), ready = inside && me && !me.phai_doi;
   $("signin").hidden = !inside || !!me || !needToken; $("logout").hidden = !inside || !me || !needToken; $("mypass").hidden = !ready || !needToken || backup || id === "password";
   $("machines").hidden = !ready || id === "sapbox"; $("accounts").hidden = !ready || !isAdmin() || !needToken || backup || id === "users";

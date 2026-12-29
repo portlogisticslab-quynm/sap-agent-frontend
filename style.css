@@ -68,3 +68,9 @@ code { background: var(--bg); border: 1px solid var(--line); border-radius: 4px;
 @media (max-width: 760px) { header { flex-wrap: wrap; gap: 8px; } header .row { flex-wrap: wrap; } header button { padding: 5px 10px; font-size: .9rem; } }
 td .row { flex-wrap: nowrap; } td .row button { white-space: nowrap; }
 .narrow .soft { margin: 0; font-size: .9rem; }
+.two { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); gap: 16px; } .gap { margin-top: 16px; } .mini { padding: 3px 10px; font-size: .85rem; }
+.stage { overflow: auto; height: min(62vh, 620px); border: 1px solid var(--line); margin-top: 10px; background: #fff; } .stage svg { display: block; } .stage .zoom2 { width: 200%; } .stage .zoom4 { width: 400%; } .stage text { font-size: 22px; font-weight: 700; fill: #b3261e; }
+.m-axis { stroke: #b3261e; stroke-width: 1.2; stroke-dasharray: 10 6; opacity: .7; } .m-slope { stroke: #a05a00; stroke-width: 5; opacity: .7; } .m-pile { fill: none; stroke: #0a6ebd; stroke-width: 2.5; } .m-lean { stroke: #e08a1e; } .m-spot { fill: #f0a63a; fill-opacity: .25; stroke: #f0a63a; stroke-width: 4; }
+.sizes { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 16px; } fieldset { border: 1px solid var(--line); border-radius: 6px; padding: 8px 12px; margin: 0; min-width: 0; } legend { font-weight: 600; padding: 0 6px; }
+.size { padding: 6px; border-radius: 6px; } .size label { display: grid; grid-template-columns: 1fr 110px; gap: 8px; align-items: center; } .size small { color: var(--soft); display: block; }
+.doubt { background: #fff3d6; } .wrong { outline: 2px solid var(--bad); } .fill input, .fill select { min-width: 74px; padding: 4px 6px; } .fill select { min-width: 130px; } .fill td:last-child { white-space: nowrap; }

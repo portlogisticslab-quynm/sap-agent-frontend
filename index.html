@@ -7,6 +7,7 @@
 <link rel="stylesheet" href="style.css">
 <script src="config.js" defer></script>
 <script src="app.js" defer></script>
+<script src="drawing.js" defer></script>
 </head>
 <body>
 <header>
@@ -51,10 +52,20 @@
       <div class="row">
         <button id="template" class="quiet">Tải file mẫu</button>
         <label class="button">Nạp file Excel<input id="file" type="file" accept=".xlsx"></label>
+        <button id="readpdf" class="quiet">Đọc bản vẽ PDF</button>
       </div>
     </div>
     <p id="hint" class="alert note" hidden></p>
     <div class="card"><h2 id="listname">Hồ sơ đã có</h2><div id="list"></div></div>
+  </section>
+  <section id="drawing" hidden>
+    <div class="row head"><button id="drawback" class="quiet">Danh sách</button><h2 class="grow">Đọc bản vẽ PDF</h2></div>
+    <div class="card">
+      <p>App đọc lưới trục, vị trí cọc, cao độ và mái dốc trên bản vẽ, rồi điền vào file Excel mẫu. Anh/chị đối chiếu và sửa trước khi xuất.</p>
+      <p>Cần file PDF xuất trực tiếp từ AutoCAD, tối đa 95 MB. PDF quét hoặc ảnh chụp chưa đọc được. Bản vẽ chỉ được giữ tạm trên máy chủ và tự xóa sau 2 giờ không dùng.</p>
+      <label class="button">Chọn file PDF<input id="drawfile" type="file" accept=".pdf,application/pdf"></label>
+    </div>
+    <div id="drawview"></div>
   </section>
   <section id="sapbox" hidden>
     <div class="row head"><button id="sapback" class="quiet">Danh sách</button><h2 class="grow">Máy SAP2000</h2></div>
