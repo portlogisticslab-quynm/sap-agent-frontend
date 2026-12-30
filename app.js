@@ -177,13 +177,13 @@ function remover(p) {
   };
   return b;
 }
-function open(p) { project = p; changed.clear(); show("project"); draw(); }
-const compute = async () => open(await json(`/projects/${project.id}/run`, { method: "POST" }));
+function openProject(p) { project = p; changed.clear(); show("project"); draw(); }   // không đặt tên là open, vì sẽ che mất window.open
+const compute = async () => openProject(await json(`/projects/${project.id}/run`, { method: "POST" }));
 // Kết quả của bản app cũ có cấu trúc khác, nên mở ra là tính lại; số liệu không đổi
 async function load(id) {
   const p = await json("/projects/" + id), old = p.lan_chay && p.lan_chay.phien_ban_app !== version;
   if (old) p.lan_chay = null;
-  open(p);
+  openProject(p);
   if (old && backup) say("Kết quả của hồ sơ này do bản app cũ tính. Máy dự phòng không tính lại được.", true);
   else if (old) { say("Đang tính lại bằng bản app mới…"); await compute(); say("Đã tính lại bằng bản app mới. Số liệu của hồ sơ giữ nguyên."); }
 }
@@ -439,7 +439,7 @@ const VIEW = {
     const { v, status } = project.so_lieu, edit = mayEdit();
     const search = el("input", { type: "search", placeholder: "Tìm theo tên hoặc mã, ví dụ đệm, fck", "aria-label": "Tìm số liệu" });
     const doubt = el("input", { type: "checkbox" }), count = el("span"), box = el("div");
-    const apply = el("button", { onclick: () => busy(apply, "Đang lưu và tính lại…", async () => { open(await setValues(Object.fromEntries(changed))); await compute(); say(`Đã lưu thành phiên bản ${project.phien_ban} và tính lại.`); }) }, "Lưu và tính lại");
+    const apply = el("button", { onclick: () => busy(apply, "Đang lưu và tính lại…", async () => { openProject(await setValues(Object.fromEntries(changed))); await compute(); say(`Đã lưu thành phiên bản ${project.phien_ban} và tính lại.`); }) }, "Lưu và tính lại");
     const note = () => { apply.disabled = !changed.size; count.textContent = changed.size ? `${changed.size} số chưa lưu` : ""; };
     const set = (k, x) => { x === v[k] ? changed.delete(k) : changed.set(k, x); note(); };
     const row = (k) => {
@@ -801,7 +801,7 @@ function upload(input, path) {
     const body = new FormData();
     body.append("file", f);
     input.value = "";
-    busy(null, "Đang đọc file…", async () => { open(await json(path(), { method: "POST", body })); say("Đã nạp số liệu, đang tính…"); await compute(); say("Đã nạp số liệu và tính xong."); });
+    busy(null, "Đang đọc file…", async () => { openProject(await json(path(), { method: "POST", body })); say("Đã nạp số liệu, đang tính…"); await compute(); say("Đã nạp số liệu và tính xong."); });
   };
 }
 upload($("file"), () => "/projects");
@@ -824,9 +824,18 @@ $("template").onclick = (e) => busy(e.target, "Đang tải…", () => save("/tem
 $("machines").onclick = openMachines;
 $("sapback").onclick = () => busy(null, "Đang tải…", home);
 $("back").onclick = () => busy(null, "Đang tải…", home);
-$("run").onclick = (e) => busy(e.target, "Đang tính…", async () => { tab = "sum"; open(await json(`/projects/${project.id}/run`, { method: "POST" })); });
+$("run").onclick = (e) => busy(e.target, "Đang tính…", async () => { tab = "sum"; openProject(await json(`/projects/${project.id}/run`, { method: "POST" })); });
 $("optimise").onclick = () => { tab = "opt"; draw(); };
 $("export").onclick = (e) => busy(e.target, "Đang xuất…", () => save(`/projects/${project.id}/export`, `ket-qua-v${project.phien_ban}.xlsx`));
+$("pdf").onclick = (e) => {
+  const sheet = window.open("", "_blank");                    // phải mở ngay khi bấm, nếu không trình duyệt chặn
+  busy(e.target, "Đang vẽ…", async () => {
+    const path = `/projects/${project.id}/drawing.pdf`;
+    if (!sheet) return save(path, `ban-ve-v${project.phien_ban}.pdf`);
+    try { sheet.location = URL.createObjectURL(await (await call(path)).blob()); }
+    catch (x) { sheet.close(); throw x; }
+  });
+};
 $("dxf").onclick = (e) => busy(e.target, "Đang vẽ…", () => save(`/projects/${project.id}/drawing.dxf`, `ban-ve-v${project.phien_ban}.dxf`));
 $("report").onclick = (e) => busy(e.target, "Đang soạn báo cáo…", () => save(`/projects/${project.id}/report.docx`, `bao-cao-v${project.phien_ban}.docx`));
 busy(null, "Đang tải…", async () => {
