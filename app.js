@@ -827,6 +827,7 @@ $("back").onclick = () => busy(null, "Đang tải…", home);
 $("run").onclick = (e) => busy(e.target, "Đang tính…", async () => { tab = "sum"; open(await json(`/projects/${project.id}/run`, { method: "POST" })); });
 $("optimise").onclick = () => { tab = "opt"; draw(); };
 $("export").onclick = (e) => busy(e.target, "Đang xuất…", () => save(`/projects/${project.id}/export`, `ket-qua-v${project.phien_ban}.xlsx`));
+$("dxf").onclick = (e) => busy(e.target, "Đang vẽ…", () => save(`/projects/${project.id}/drawing.dxf`, `ban-ve-v${project.phien_ban}.dxf`));
 $("report").onclick = (e) => busy(e.target, "Đang soạn báo cáo…", () => save(`/projects/${project.id}/report.docx`, `bao-cao-v${project.phien_ban}.docx`));
 busy(null, "Đang tải…", async () => {
   // Máy chủ chạy không có mã (thử trên máy cá nhân) thì vào thẳng danh sách
