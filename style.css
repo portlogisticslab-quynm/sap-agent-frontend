@@ -24,6 +24,7 @@ button:focus-visible, input:focus-visible, .button:focus-within { outline: 3px s
 .button input { position: absolute; width: 1px; height: 1px; opacity: 0; }
 input:not([type=file]), select { font: inherit; padding: 7px 9px; border: 1px solid #93a5b3; border-radius: 6px; width: 100%; background: #fff; }
 nav { display: flex; gap: 4px; overflow-x: auto; }
+@media (min-width: 761px) { nav { flex-wrap: wrap; } }
 nav button { background: none; color: var(--soft); border: 0; border-bottom: 3px solid transparent; border-radius: 0; white-space: nowrap; }
 nav button[aria-selected=true] { color: var(--ink); border-color: var(--main); font-weight: 600; }
 .scroll { overflow-x: auto; }
@@ -45,6 +46,7 @@ svg .curve { fill: none; stroke: #0b5c86; stroke-width: 2; } svg .axis { stroke:
 .env { display: block; min-width: 760px; } .env text { font-size: 12px; } .env .value { fill: var(--ink); font-weight: 600; } .env .grid { stroke: #e4eaee; } .env .axis { stroke: #55697a; }
 .env .band { fill: #0a6ebd; fill-opacity: .12; } .env .uls, .env .sls { fill: none; stroke-width: 2; stroke-linejoin: round; } .env .uls { stroke: #0a6ebd; } .env .sls { stroke: #c2701a; stroke-dasharray: 6 3; }
 .env .support { fill: #55697a; } .env .top { fill: #0a6ebd; stroke: #fff; stroke-width: 2; } .env .cursor { stroke: #14283a; stroke-width: 1; } .env .ground { stroke: #a48f6a; stroke-width: 2; }
+.env .spot { fill: none; stroke: #e08a1e; stroke-width: 3; } .ramp { display: inline-flex; } .ramp span { width: 18px; height: 14px; }
 .legend { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; } .key { width: 26px; height: 0; border-top: 3px solid #0a6ebd; } .key.sls { border-top-style: dashed; border-color: #c2701a; margin-left: 14px; } .read { min-height: 1.5em; font-variant-numeric: tabular-nums; }
 @media (max-width: 640px) { main { padding: 12px; } .card, #view { padding: 14px; } }
 

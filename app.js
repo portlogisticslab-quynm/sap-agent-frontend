@@ -5,7 +5,7 @@ let token = sessionStorage.getItem("saap") || "", project = null, tab = "sum", n
 // Chỉ để ẩn nút; quyền thật do máy chủ kiểm. me là null khi khách xem mà không đăng nhập
 const isAdmin = () => me?.quyen === "Quản trị", mayCreate = () => !!me?.tao_ho_so && !backup;
 const mayEdit = () => isAdmin() || !!project?.sua;
-const changed = new Map(), page = { input: 0, load: 0, rc: 0, cap: 0, sap: 0, link: 0, env: 0 };   // số liệu sửa chưa lưu; trang đang mở của từng thẻ
+const changed = new Map(), page = { input: 0, load: 0, rc: 0, slab: 0, cap: 0, sap: 0, link: 0, env: 0 };   // số liệu sửa chưa lưu; trang đang mở của từng thẻ
 
 // Mọi nội dung đi qua textContent, nên chữ trong file người dùng không thể thành mã
 function el(tag, props = {}, ...kids) {
@@ -181,8 +181,8 @@ async function load(id) {
   else if (old) { say("Đang tính lại bằng bản app mới…"); await compute(); say("Đã tính lại bằng bản app mới. Số liệu của hồ sơ giữ nguyên."); }
 }
 
-const TABS = { sum: "Tổng hợp", input: "Số liệu", plan: "Mặt bằng", load: "Tải trọng", combo: "Tổ hợp", rc: "Cốt thép", cap: "Sức chịu tải cọc", pile: "Kiểm tra cọc", sap: "Mô hình và nội lực", env: "Biểu đồ bao nội lực", opt: "Tính tối ưu", step: "Các bước" };
-const NEEDS = { sum: "S10", plan: "S2", load: "S4", combo: "S5", rc: "S8", cap: "S9A", pile: "S9", sap: "S6" };
+const TABS = { sum: "Tổng hợp", input: "Số liệu", plan: "Mặt bằng", load: "Tải trọng", combo: "Tổ hợp", rc: "Cốt thép", slab: "Bản mặt bến", cap: "Sức chịu tải cọc", pile: "Kiểm tra cọc", sap: "Mô hình và nội lực", env: "Biểu đồ bao nội lực", opt: "Tính tối ưu", step: "Các bước" };
+const NEEDS = { sum: "S10", plan: "S2", load: "S4", combo: "S5", rc: "S8", slab: "S8B", cap: "S9A", pile: "S9", sap: "S6" };
 
 function draw() {
   clearTimeout(timer);
@@ -194,7 +194,7 @@ function draw() {
   if (tab !== "input" && tab !== "opt" && !run) return $("view").replaceChildren(el("p", {}, "Phiên bản này chưa tính. Bấm Tính để có kết quả."));
   // Nguồn lực đang chọn bị lỗi thì cho đổi nguồn ngay tại đây
   const v = project.so_lieu.v, stuck = tab === "load" && run && !run.results.S4 ? [["nguon_va", "Phản lực đệm (kN)", [v.dem_r, v.dem_loai], run.log.berthing], ["nguon_neo", "Lực lên một bích (kN)", [null, "Bảng lực neo trong file số liệu"], run.log.mooring]].filter(([k]) => v[k] !== "Hồ sơ") : [];
-  if (need && !run.results[need]) return $("view").replaceChildren(...stuck.map(([k, t, file, log]) => source(k, t, file, null, log)), el("p", { className: "s-bad" }, `Chưa có kết quả bước ${need}: ${run.log[need].ghi_chu}`), ...VIEW.step(run.log));
+  if (need && !run.results[need]) return $("view").replaceChildren(...stuck.map(([k, t, file, log]) => source(k, t, file, null, log)), el("p", { className: "s-bad" }, run.log[need] ? `Chưa có kết quả bước ${need}: ${run.log[need].ghi_chu}` : `Kết quả này chạy trước khi app có bước ${need}. ${mayEdit() ? "Bấm Tính để tính lại." : "Chủ hồ sơ cần bấm Tính để tính lại."}`), ...VIEW.step(run.log));
   try { $("view").replaceChildren(...VIEW[tab](tab === "step" ? run.log : tab === "input" || tab === "opt" ? null : run.results[need], run)); }
   catch (e) { $("view").replaceChildren(el("p", { className: "s-bad" }, `Không hiện được thẻ này (${e.message}). Bấm Tính để tính lại; nếu vẫn lỗi, gửi dòng này cho người phát triển.`)); }
 }
@@ -272,6 +272,48 @@ function pileChart(line, ground) {
   return el("div", { className: "scroll" }, c);
 }
 
+// ---- Bản mặt bến
+const SIDES = ["Dọc bến, thớ dưới", "Dọc bến, thớ trên", "Ngang bến, thớ dưới", "Ngang bến, thớ trên"];
+const BLUES = ["#cce3fd", "#b6d5f8", "#9dc8f7", "#84b9f3", "#6aabf1", "#519ced", "#338ced", "#257de0", "#2370cd", "#1b64be", "#1757ac", "#0f4a96", "#0e3d7e"];
+// Bản đồ mô men: Y ngang bến theo phương ngang, X dọc bến theo phương đứng. Bốn hình chung một thang màu
+function slabMap(g, k) {
+  const m = g.ban_do, edges = (t) => [t[0], ...t.slice(1).map((x, i) => (x + t[i]) / 2), t[t.length - 1]], ex = edges(m.x), ey = edges(m.y), top = Math.max(...m.M.flat(2).filter((q) => q !== null));
+  const L = 46, W = 1000, T = 12, B = 40, z = (W - L - 10) / (ey[ey.length - 1] - ey[0]), H = (ex[ex.length - 1] - ex[0]) * z + T + B, X = (y) => L + (y - ey[0]) * z, Y = (x) => T + (x - ex[0]) * z, shade = (q) => Math.min(Math.floor(Math.max(q, 0) / top * BLUES.length), BLUES.length - 1);
+  const c = svg("svg", { viewBox: `0 0 ${W} ${H.toFixed(1)}`, class: "env", role: "img", "aria-label": `Mô men bản trên mặt bằng, thép ${SIDES[k].toLowerCase()}` });
+  m.M[k].forEach((row, i) => {                         // gộp các ô liền nhau cùng màu cho nhẹ trang
+    for (let j = 0; j < row.length;) { const s = row[j] === null ? -1 : shade(row[j]); let e = j + 1; while (e < row.length && (row[e] === null ? -1 : shade(row[e])) === s) e++; c.append(svg("rect", { x: X(ey[j]).toFixed(1), y: Y(ex[i]).toFixed(1), width: (X(ey[e]) - X(ey[j]) + .4).toFixed(1), height: (Y(ex[i + 1]) - Y(ex[i]) + .4).toFixed(1), fill: s < 0 ? "#c9ced2" : BLUES[s] })); j = e; }
+  });
+  for (const v of ticks(0, ey[ey.length - 1], 10)) c.append(mark(X(v), H - 22, fmt(v), { "text-anchor": "middle" }));
+  for (const v of ticks(0, ex[ex.length - 1], 5)) c.append(mark(L - 6, Y(v) + 4, fmt(v), { "text-anchor": "end" }));
+  c.append(mark(L, H - 5, "Y (m), từ mép biển vào bờ. Trục đứng là X (m), từ đầu phân đoạn"));
+  const own = g.kiem_tra.filter((r, i) => i % 4 === k), worst = own.reduce((a, b) => b.M > a.M ? b : a);
+  if (worst.x <= ex[ex.length - 1]) c.append(svg("circle", { cx: X(worst.y), cy: Y(worst.x), r: 6, class: "spot" }));
+  const read = el("p", { className: "read" }, `Lớn nhất ${whole(worst.M)} kNm/m tại X = ${fmt(worst.x)} m, Y = ${fmt(worst.y)} m${worst.x <= ex[ex.length - 1] ? " (vòng tròn cam)" : ", ngoài phạm vi hình"}. Rê chuột hoặc chạm vào hình để xem từng điểm.`);
+  const near = (t, v) => t.reduce((a, x, i) => Math.abs(x - v) < Math.abs(t[a] - v) ? i : a, 0);
+  c.addEventListener("pointermove", (e) => {
+    const b = c.getBoundingClientRect(), i = near(m.x, ((e.clientY - b.top) / b.height * H - T) / z + ex[0]), j = near(m.y, ((e.clientX - b.left) / b.width * W - L) / z + ey[0]), q = m.M[k][i][j];
+    read.textContent = `X = ${fmt(m.x[i])} m, Y = ${fmt(m.y[j])} m: ${q === null ? "trên dầm" : `${whole(q)} kNm/m`}.`;
+  });
+  const scale = el("p", { className: "legend" }, "0", el("span", { className: "ramp" }, ...BLUES.map((h) => { const s = el("span", {}); s.style.background = h; return s; })), `${whole(top)} kNm/m`, el("span", { className: "ramp" }, (() => { const s = el("span", {}); s.style.background = "#c9ced2"; return s; })()), "dầm");
+  return el("div", {}, scale, el("div", { className: "scroll" }, c), read);
+}
+
+function slabView(g) {
+  const v = project.so_lieu.v, o = g.mo_hinh, f = (t) => el("p", { className: "soft" }, t), names = Object.keys(g.kiem_tra[0].M_nguon), notes = g.ghi_chu.length ? [el("div", { className: "alert note" }, ...g.ghi_chu.map((t) => el("p", {}, t)))] : [];
+  const check = () => [el("h2", {}, "Uốn và nứt"), ...notes,
+    el("p", {}, "Mô men lớn nhất tại mép dầm, cho dải bản rộng 1 m. Thép dọc bến là thanh chạy dọc bến."),
+    table(["Vùng, phương thép, thớ căng", ...names.map((n) => `M, ${n.toLowerCase()}`), "M ULS (kNm/m)", "Thép", "As cần (mm²/m)", "As đặt (mm²/m)", "K uốn", "wk (mm)", "K nứt"], g.kiem_tra.map((r) => [`${r.vung}, ${r.phuong.toLowerCase()}, thớ ${r.tho.toLowerCase()}`, ...names.map((n) => Math.round(r.M_nguon[n])), Math.round(r.M), r.thep, r.As_req, r.As, r.K_uon, r.wk, r.K_nut])),
+    el("h3", {}, "Vị trí mô men lớn nhất"), table(["Vùng, phương thép, thớ căng", "Vị trí", "Tải khống chế", "X (m)", "Y (m)"], g.kiem_tra.map((r) => [`${r.vung}, ${r.phuong.toLowerCase()}, thớ ${r.tho.toLowerCase()}`, r.vi_tri, r.nguon, r.x, r.y])),
+    f("Nứt tính với tổ hợp tựa thường xuyên. Theo tiêu chuẩn, xe có ψ2 = 0 nên chỉ bản thân và một phần tải hàng hóa gây nứt lâu dài.")];
+  const map = () => { const box = el("div", {}), s = el("select", { className: "edit", "aria-label": "Phương thép và thớ căng" }, ...SIDES.map((t, i) => el("option", { value: i }, t))); s.onchange = () => box.replaceChildren(slabMap(g, +s.value)); s.onchange(); return [el("h2", {}, "Biểu đồ màu mô men ULS"), el("p", {}, "Thép tính cho: ", s), box, f("Mỗi điểm là trị lớn nhất của mọi cách xếp hàng và mọi vị trí xe, nên các trị không xảy ra cùng lúc. Hình vẽ các nhịp đầu phân đoạn; các nhịp sau lặp lại như nhịp giữa.")]; };
+  const punch = () => [el("h2", {}, "Chọc thủng do bánh xe"), ...(g.choc_thung.length ? [el("p", {}, "Kiểm từng bánh và cụm bánh gần nhau, theo EN 1992-1-1 mục 6.4, bản không có thép chịu cắt."), table(["Xe", "Cụm bánh", "V thiết kế (kN)", "d (mm)", "u1 (mm)", "vEd tại u1 (MPa)", "vRd,c (MPa)", "vEd tại mép (MPa)", "vRd,max (MPa)", "K"], pick(g.choc_thung, "xe", "cum", "V", "d", "u1", "vEd", "vRdc", "vEd0", "vRdmax", "K"))] : [el("p", {}, "Không có xe trên bản.")])];
+  const model = () => [el("h2", {}, "Mô hình và tải trọng"),
+    el("ul", {}, ...[`Tấm mỏng Kirchhoff dày ${fmt(g.t_ban * 1000)} mm, lưới tối đa ${fmt(o.luoi)} m, ${fmt(o.nut)} nút, tách khỏi mô hình 3D.`, "Dầm là gối cứng: chưa xét võng của dầm và lún cọc.", "Tải hàng hóa xếp theo từng ô để tìm cách xếp bất lợi nhất.",
+      g.vung_xe ? `Xe chạy trong khoảng Y = ${fmt(g.vung_xe[0])} đến ${fmt(g.vung_xe[1])} m, xét ${fmt(o.so_vi_tri)} vị trí. Hệ số động ${fmt(v.ban_dong)}, hệ số tải trọng ${fmt(v.ban_gamma)}.` : "Không có xe trên bản.", "Mô men tính thép đã cộng phần xoắn theo Wood-Armer.", "Chưa xét: sóng đẩy nổi, nhiệt độ, bánh cần trục, lực cắt một phương của bản."].map((t) => el("li", {}, t))),
+    el("h3", {}, "Xe chở container (tải trục tĩnh)"), table(["Xe", "Trục", "Cách trục trước (m)", "Tải trục (kN)", "Số bánh", "Áp lực vệt (kN/m²)"], pick(g.xe, "truck", "axle", "at", "load", "wheels", "pressure")), f("Đổi xe, hệ số và thép bản ở thẻ Số liệu, trang Bản mặt bến, hoặc trong sheet 17 của file Excel.")];
+  return [pages("slab", ["Uốn và nứt", "Biểu đồ màu mô men", "Chọc thủng", "Mô hình và tải trọng"], (i) => [el("div", { className: "wrap" }, ...[check, map, punch, model][i]())])];
+}
+
 function envelopes(run) {
   const s7 = run.results.S7 || {}, lines = s7.lines || [], piles = lines.filter((x) => x.loai === "coc"), beams = lines.filter((x) => x.loai === "dam"), g = run.results.S2;
   const go = el("button", { onclick: () => { tab = "sap"; draw(); } }, "Mở thẻ Mô hình và nội lực");
@@ -328,6 +370,8 @@ const TABLES = {
   patterns: ["Sơ đồ xếp tải", [["Sơ đồ", "name"], ["Dọc bến", "along"], ["Ngang bến", "across"]]],
   scope_ranges: ["Biến được đổi khi tính tối ưu", [["Biến", "name"], ["Nhỏ nhất (m)", "lo"], ["Lớn nhất (m)", "hi"], ["Bước (m)", "step"]]],
   scope_piles: ["Loại cọc được chọn", [["Loại cọc", "name"], ["D (mm)", "d"], ["t (mm)", "t"], ["Được dùng", "use"]]],
+  slab_zones: ["Thép bản theo vùng (đường kính / bước, mm)", [["Vùng", "name"], ["Y đầu (m)", "y0"], ["Y cuối (m)", (r) => r.y1 ?? "tới mép bờ"], ...[["Dọc bến, trên", "xt"], ["Dọc bến, dưới", "xb"], ["Ngang bến, trên", "yt"], ["Ngang bến, dưới", "yb"]].map(([t, k]) => [t, (r) => `D${fmt(r[k + "_d"])} / ${fmt(r[k + "_s"])}`])]],
+  trucks: ["Xe chở container (tải trục tĩnh)", [["Xe", "truck"], ["Trục", "axle"], ["Cách trục trước (m)", "at"], ["Tải trục (kN)", "load"], ["Số bánh", "wheels"], ["Tim hai bánh trong (m)", "inner"], ["Tim hai bánh cùng bên (m)", "pair"], ["Bề rộng vệt (m)", "width"], ["Áp lực vệt (kN/m²)", "pressure"]]],
   scope_bars: ["Thép lõi đầu cọc được chọn", [["Thép lõi", "bars"], ["Được dùng", "use"]]],
 };
 function caseTable(key) {
@@ -475,6 +519,7 @@ const VIEW = {
     ];
     return [pages("load", list.map((x) => x[0]), (i) => [el("h2", {}, list[i][0]), ...list[i][1]()])];
   },
+  slab: slabView,
   combo(g) {
     const loads = ["SW", "LL", "BL", "ML", "CR", "WA", "WI", "CU", "TM", ...(project.so_lieu.v.dat_tuong === "Có" ? ["EP", "ES"] : [])];
     return [el("p", {}, "SW bản thân, LL hàng hóa, BL va, ML neo, CR cần trục, WA sóng, WI gió, CU dòng chảy, TM nhiệt độ, EP áp lực đất và nước, ES hoạt tải sau tường. File Excel kết quả có bảng tổ hợp theo tên cột của SAP2000."),
