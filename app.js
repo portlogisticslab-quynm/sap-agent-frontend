@@ -24,7 +24,7 @@ const fmt = (x) => typeof x !== "number" ? (x ?? "") : x.toLocaleString("vi-VN",
 // K hiện ba số lẻ, làm tròn xuống, để 1,049 không hiện thành 1,05
 const ratio = (k) => (Math.floor(k * 1000 + 1e-9) / 1000).toLocaleString("vi-VN", { minimumFractionDigits: 3 });
 const exact = (x) => typeof x === "number" ? x.toLocaleString("vi-VN", { maximumFractionDigits: 6 }) : (x ?? "");
-const TONE = { "Đạt": "ok", "Đang dùng": "ok", "Chờ đổi mật khẩu": "warn", "Đã khóa": "bad", "Xong": "ok", "Trực tuyến": "ok", "Đang chạy": "warn", "Thiếu dự trữ": "warn", "Chưa kết luận": "warn", "Cảnh báo": "warn", "Giả định": "warn", "Không đạt": "bad", "Lỗi": "bad", "Bị chặn": "bad", "Sai": "bad" };
+const TONE = { "Đạt": "ok", "Đang dùng": "ok", "Chờ đổi mật khẩu": "warn", "Đã khóa": "bad", "Xong": "ok", "Đang bật": "ok", "Trực tuyến": "ok", "Đang chạy": "warn", "Thiếu dự trữ": "warn", "Chưa kết luận": "warn", "Cảnh báo": "warn", "Giả định": "warn", "Không đạt": "bad", "Lỗi": "bad", "Bị chặn": "bad", "Sai": "bad" };
 let timer = 0;                                          // lịch hỏi lại trạng thái máy SAP2000
 const state = (s) => el("span", { className: "s s-" + (TONE[s] || "wait") }, s);
 
@@ -32,11 +32,11 @@ function say(text, bad = false) { $("message").textContent = text; $("message").
 
 // Trang mở qua Worker ose-failover, Worker chỉ chờ 5 giây rồi chuyển sang máy dự phòng. Vì vậy dữ liệu gọi thẳng máy chính;
 // không tới được thì xem bản sao qua Worker. Lệnh ghi không bao giờ được gửi lại, vì có thể máy chính đã nhận.
-let direct = "", backup = false, solver = false;          // solver: máy chủ có OpenSees
+let direct = "", backup = false, solver = false, aiOn = false;          // solver: máy chủ có OpenSees; aiOn: quản trị cho dùng AI Agent
 function served(r) { backup = r.headers.get("X-Chi-Doc") === "1"; $("backup").hidden = !backup; return r; }
 async function hello() {
   const h = await served(await fetch(api + "/health")).json();
-  needToken = h.can_ma !== false; needAdmin = h.can_tao_quan_tri === true; version = h.version; solver = h.opensees === true; direct = h.truc_tiep && h.truc_tiep !== location.origin ? h.truc_tiep + "/api" : "";
+  needToken = h.can_ma !== false; needAdmin = h.can_tao_quan_tri === true; version = h.version; solver = h.opensees === true; aiOn = h.ai === true; direct = h.truc_tiep && h.truc_tiep !== location.origin ? h.truc_tiep + "/api" : "";
   $("version").textContent = "Bản " + version;
 }
 async function reach(path, options) {
@@ -87,7 +87,7 @@ function show(id) { clearTimeout(timer);
 }
 
 // ---- đăng nhập và tài khoản
-function signOut() { token = ""; me = null; project = null; FIELDS = PAGES = null; sessionStorage.removeItem("saap"); }
+function signOut() { window.aiLeave?.(); token = ""; me = null; project = null; FIELDS = PAGES = null; sessionStorage.removeItem("saap"); }
 async function enter(ticket) {
   if (ticket) { token = ticket.phien; sessionStorage.setItem("saap", token); }
   me = ticket ? ticket.toi : await json("/me");
@@ -129,8 +129,15 @@ function openUsers() {
     form.reset(); await refresh(); }); } }, el("div", { className: "row" }, field("Tên đăng nhập, không dấu", name), field("Họ tên", full), field("Quyền", role)), el("p", {}), el("button", {}, "Tạo tài khoản"));
   $("usersview").replaceChildren(
     el("p", {}, "Người dùng tạo và nạp Excel được hồ sơ của mình, chỉ thấy hồ sơ của mình và hồ sơ mẫu. Bỏ dấu ở cột Tạo hồ sơ thì người đó chỉ còn xem và tính. Quản trị thấy và làm được mọi việc. Người không có tài khoản chỉ xem và tính hồ sơ mẫu."),
-    once, box, el("h3", {}, "Tạo tài khoản"), form);
+    once, box, el("h3", {}, "Tạo tài khoản"), form,
+    el("h3", {}, "AI Agent"), el("p", {}, "Khi bật, người có tài khoản thấy thẻ AI Agent trong hồ sơ và tự dùng API key của mình. Khách không thấy thẻ này. App không giữ key của ai."), aiSwitch());
   busy(null, "Đang tải…", refresh);
+}
+// Công tắc chung của AI Agent
+function aiSwitch() {
+  const box = el("input", { type: "checkbox", checked: aiOn });
+  box.onchange = () => busy(box, "Đang lưu…", async () => { try { aiOn = (await post("/ai", { bat: box.checked })).bat; } finally { box.checked = aiOn; } say(aiOn ? "Đã cho phép dùng AI Agent." : "Đã tắt AI Agent cho toàn app."); });
+  return el("label", { className: "check" }, box, "Cho phép dùng AI Agent");
 }
 
 async function save(path, name) {
@@ -189,13 +196,14 @@ function draw() {
   $("name").textContent = project.ten;
   $("meta").textContent = `Phiên bản ${project.phien_ban}. ${project.ghi_chu}. ${new Date(project.luc).toLocaleString("vi-VN")}`;
   $("export").disabled = $("report").disabled = !project.lan_chay; $("refilebox").hidden = !mayEdit() || backup;
-  $("tabs").replaceChildren(...Object.entries(TABS).map(([k, t]) => el("button", { role: "tab", "aria-selected": String(k === tab), onclick: () => { tab = k; draw(); } }, t)));
+  if (tab === "ai" && !(aiOn && me)) tab = "sum";
+  $("tabs").replaceChildren(...Object.entries(TABS).filter(([k]) => k !== "ai" || aiOn && me).map(([k, t]) => el("button", { role: "tab", "aria-selected": String(k === tab), onclick: () => { tab = k; draw(); } }, t)));
   const run = project.lan_chay, need = NEEDS[tab];
-  if (tab !== "input" && tab !== "opt" && !run) return $("view").replaceChildren(el("p", {}, "Phiên bản này chưa tính. Bấm Tính để có kết quả."));
+  if (!["input", "opt", "ai"].includes(tab) && !run) return $("view").replaceChildren(el("p", {}, "Phiên bản này chưa tính. Bấm Tính để có kết quả."));
   // Nguồn lực đang chọn bị lỗi thì cho đổi nguồn ngay tại đây
   const v = project.so_lieu.v, stuck = tab === "load" && run && !run.results.S4 ? [["nguon_va", "Phản lực đệm (kN)", [v.dem_r, v.dem_loai], run.log.berthing], ["nguon_neo", "Lực lên một bích (kN)", [null, "Bảng lực neo trong file số liệu"], run.log.mooring]].filter(([k]) => v[k] !== "Hồ sơ") : [];
   if (need && !run.results[need]) return $("view").replaceChildren(...stuck.map(([k, t, file, log]) => source(k, t, file, null, log)), el("p", { className: "s-bad" }, run.log[need] ? `Chưa có kết quả bước ${need}: ${run.log[need].ghi_chu}` : `Kết quả này chạy trước khi app có bước ${need}. ${mayEdit() ? "Bấm Tính để tính lại." : "Chủ hồ sơ cần bấm Tính để tính lại."}`), ...VIEW.step(run.log));
-  try { $("view").replaceChildren(...VIEW[tab](tab === "step" ? run.log : tab === "input" || tab === "opt" ? null : run.results[need], run)); }
+  try { $("view").replaceChildren(...VIEW[tab](tab === "step" ? run.log : ["input", "opt", "ai"].includes(tab) ? null : run.results[need], run)); }
   catch (e) { $("view").replaceChildren(el("p", { className: "s-bad" }, `Không hiện được thẻ này (${e.message}). Bấm Tính để tính lại; nếu vẫn lỗi, gửi dòng này cho người phát triển.`)); }
 }
 
