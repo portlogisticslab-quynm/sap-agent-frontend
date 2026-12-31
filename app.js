@@ -1,7 +1,7 @@
 "use strict";
 const $ = (id) => document.getElementById(id);
 const api = (window.SAAP_API || "") + "/api";
-let token = sessionStorage.getItem("saap") || "", project = null, tab = "sum", needToken = true, needAdmin = false, version = "", me = null;
+let token = sessionStorage.getItem("saap") || localStorage.getItem("saap") || "", project = null, tab = "sum", needToken = true, needAdmin = false, version = "", me = null;
 // Chỉ để ẩn nút; quyền thật do máy chủ kiểm. me là null khi khách xem mà không đăng nhập
 const isAdmin = () => me?.quyen === "Quản trị", mayCreate = () => !!me?.tao_ho_so && !backup;
 const mayEdit = () => isAdmin() || !!project?.sua;
@@ -32,15 +32,15 @@ function say(text, bad = false) { $("message").textContent = text; $("message").
 
 // Trang mở qua Worker ose-failover, Worker chỉ chờ 5 giây rồi chuyển sang máy dự phòng. Vì vậy dữ liệu gọi thẳng máy chính;
 // không tới được thì xem bản sao qua Worker. Lệnh ghi không bao giờ được gửi lại, vì có thể máy chính đã nhận.
-let direct = "", backup = false, solver = false, aiOn = false;          // solver: máy chủ có OpenSees; aiOn: quản trị cho dùng AI Agent
+let direct = "", backup = false, solver = false, aiOn = false, entry = "cap", mailing = false;          // mailing: máy chủ gửi được mã qua email; entry: cách vào app, "email", "mat_khau" hoặc "cap"; solver: máy chủ có OpenSees; aiOn: quản trị cho dùng AI Agent
 function served(r) { backup = r.headers.get("X-Chi-Doc") === "1"; $("backup").hidden = !backup; return r; }
 async function hello() {
   const h = await served(await fetch(api + "/health")).json();
-  needToken = h.can_ma !== false; needAdmin = h.can_tao_quan_tri === true; version = h.version; solver = h.opensees === true; aiOn = h.ai === true; direct = h.truc_tiep && h.truc_tiep !== location.origin ? h.truc_tiep + "/api" : "";
+  needToken = h.can_ma !== false; needAdmin = h.can_tao_quan_tri === true; version = h.version; solver = h.opensees === true; aiOn = h.ai === true; entry = h.vao || "cap"; mailing = h.gui_ma === true; direct = h.truc_tiep && h.truc_tiep !== location.origin ? h.truc_tiep + "/api" : "";
   $("version").textContent = "Bản " + version;
 }
 async function reach(path, options) {
-  const write = options.method === "POST" && path !== "/login", wait = "Máy chủ chính đang mất kết nối nên chưa lưu và chưa tính được. Thử lại sau ít phút.";
+  const write = options.method === "POST" && !["/login", "/email"].includes(path), wait = "Máy chủ chính đang mất kết nối nên chưa lưu và chưa tính được. Thử lại sau ít phút.";
   if (backup && write) { await hello(); if (backup) throw new Error(wait); }
   if (direct && !backup) {
     try { return await fetch(direct + path, options); }
@@ -60,7 +60,7 @@ document.addEventListener("visibilitychange", async () => {
 
 async function call(path, options = {}) {
   const r = await reach(path, { ...options, headers: { ...options.headers, ...(token ? { authorization: "Bearer " + token } : {}) } });
-  if (r.status === 401 && !["/login", "/setup"].includes(path)) { signOut(); show("login"); }
+  if (r.status === 401 && !["/login", "/email", "/setup"].includes(path)) { signOut(); show("login"); }
   if (!r.ok) {
     let d = null;
     try { d = (await r.json()).detail; } catch { /* máy chủ không trả JSON */ }
@@ -78,23 +78,37 @@ async function busy(button, text, work) {
   catch (e) { say(e instanceof TypeError ? "Không kết nối được máy chủ. Kiểm tra mạng rồi thử lại." : e.message, true); }
   finally { if (button) button.disabled = false; }
 }
-function show(id) { clearTimeout(timer); 
+function show(id) { clearTimeout(timer);
+  if (id === "login") ask("");
   for (const x of ["login", "setup", "password", "home", "sapbox", "users", "drawing", "project"]) $(x).hidden = x !== id;
   const inside = !["login", "setup"].includes(id), ready = inside && me && !me.phai_doi;
-  $("signin").hidden = !inside || !!me || !needToken; $("logout").hidden = !inside || !me || !needToken; $("mypass").hidden = !ready || !needToken || backup || id === "password";
+  $("signin").hidden = !inside || !!me || !needToken; $("logout").hidden = !inside || !me || !needToken; $("mypass").hidden = !ready || !me.co_mat_khau || !needToken || backup || id === "password";
   $("machines").hidden = !ready || id === "sapbox"; $("accounts").hidden = !ready || !isAdmin() || !needToken || backup || id === "users";
   $("logout").title = me ? `Đang dùng tài khoản ${me.ten}` : "";
 }
 
 // ---- đăng nhập và tài khoản
-function signOut() { window.aiLeave?.(); token = ""; me = null; project = null; FIELDS = PAGES = null; sessionStorage.removeItem("saap"); }
-async function enter(ticket) {
-  if (ticket) { token = ticket.phien; sessionStorage.setItem("saap", token); }
+function signOut() { window.aiLeave?.(); token = ""; me = null; project = null; FIELDS = PAGES = null; sessionStorage.removeItem("saap"); localStorage.removeItem("saap"); }
+async function enter(ticket, keep = false) {
+  if (ticket) { token = ticket.phien; localStorage.removeItem("saap"); (keep ? localStorage : sessionStorage).setItem("saap", token); }
   me = ticket ? ticket.toi : await json("/me");
-  if (me.phai_doi) return askPassword("Đây là mật khẩu tạm do người quản trị cấp. Đặt mật khẩu của riêng mình để vào app.");
+  if (me.phai_doi) return askPassword(me.co_mat_khau ? "Đây là mật khẩu tạm do người quản trị cấp. Đặt mật khẩu của riêng mình để vào app." : `App nay cần mật khẩu. Đặt mật khẩu cho ${me.ten} để vào app, lần sau đăng nhập bằng email và mật khẩu này.`);
   await home();
 }
-function askPassword(why) { $("password").reset(); $("pwhy").textContent = why; $("pname").value = me.ten; $("pback").hidden = me.phai_doi; show("password"); }
+// Bước của ô đăng nhập: "" hỏi email, "mat_khau" tài khoản có mật khẩu, "ma" chờ mã đã gửi vào email
+let step = "";
+function ask(next, fresh = true) {
+  step = next;
+  $("passbox").hidden = next !== "mat_khau"; $("pass").required = next === "mat_khau"; $("pass").value = "";
+  $("codebox").hidden = $("resend").hidden = next !== "ma"; $("code").required = next === "ma"; $("code").value = "";
+  $("codehint").textContent = next === "ma" ? `${fresh ? "Đã gửi mã đến" : "Vừa gửi mã đến"} ${$("user").value.trim().toLowerCase()}. ${fresh ? "" : "Dùng mã đó, hoặc chờ 1 phút để lấy mã mới. "}Mã dùng được trong 10 phút. Không thấy thư thì xem mục Thư rác và kiểm tra lại email đã gõ.` : "";
+  $("enter").textContent = next ? "Đăng nhập" : "Tiếp tục";
+  $("loginhint").textContent = next === "mat_khau" ? "Quên mật khẩu thì liên hệ người quản trị." : next === "ma" ? "" : {
+    email: mailing ? "Không cần mật khẩu. App gửi mã 6 số vào email để đăng nhập. Người mới được tạo tài khoản ngay khi nhập đúng mã." : "App chưa gửi được mã qua email. Hiện chỉ tài khoản có mật khẩu đăng nhập được.",
+    mat_khau: "Chưa có tài khoản thì gõ email, nhập mã 6 số nhận được rồi đặt mật khẩu. Quên mật khẩu thì liên hệ người quản trị.",
+    cap: "Chưa có tài khoản hoặc quên mật khẩu thì liên hệ người quản trị." }[entry];
+}
+function askPassword(why) { const old = me.co_mat_khau; $("password").reset(); $("ptitle").textContent = $("psave").textContent = old ? "Đổi mật khẩu" : "Đặt mật khẩu"; $("oldbox").hidden = !old; $("pold").required = old; $("pwhy").textContent = why; $("pname").value = me.ten; $("pback").hidden = me.phai_doi; show("password"); }
 const same = (a, b) => { if ($(a).value !== $(b).value) throw new Error("Hai lần nhập mật khẩu không giống nhau."); return $(a).value; };
 
 // Chuỗi bí mật chỉ hiện một lần, kèm nút chép
@@ -107,14 +121,15 @@ const sure = (text, work) => el("button", { type: "button", className: "quiet", 
 
 function openUsers() {
   show("users"); say("");
-  const box = el("div", {}, el("p", {}, "Đang tải…")), once = el("div", {});
+  const box = el("div", {}, el("p", {}, "Đang tải…")), count = el("div", {}), once = el("div", {});
   const refresh = async () => {
-    const rows = await json("/users");
-    box.replaceChildren(table(["Tên đăng nhập", "Họ tên", "Quyền", "Tạo hồ sơ", "Trạng thái", "Ngày tạo", ""], rows.map((u) => {
+    const [rows, n] = await Promise.all([json("/users"), json("/usage")]);
+    count.replaceChildren(...usageView(n));
+    box.replaceChildren(table(["Tên đăng nhập", "Họ tên", "Quyền", "Tạo hồ sơ", "Trạng thái", "Ngày tạo", "Vào gần nhất", ""], rows.map((u) => {
       const act = (path, body, text) => (b) => busy(b, text, async () => { const r = await post(`/users/${u.id}${path}`, body); once.replaceChildren(...(r.mat_khau_tam ? [secret(`Mật khẩu tạm mới của ${u.ten}, chỉ hiện một lần này. Người dùng phải đổi khi đăng nhập:`, r.mat_khau_tam)] : [])); await refresh(); });
       const may = el("input", { type: "checkbox", checked: u.tao_ho_so, "aria-label": `Cho ${u.ten} tạo hồ sơ` });
       may.onchange = () => act("", { tao_ho_so: may.checked }, "Đang đổi quyền…")(may);
-      return [u.ten, u.ho_ten, u.quyen, u.quyen === "Quản trị" ? "Có" : may, state(u.khoa ? "Đã khóa" : u.phai_doi ? "Chờ đổi mật khẩu" : "Đang dùng"), when(u.luc), u.id === me.id ? "Tài khoản của anh/chị" : el("div", { className: "row" },
+      return [u.ten, u.ho_ten, u.quyen, u.quyen === "Quản trị" ? "Có" : may, state(u.khoa ? "Đã khóa" : u.phai_doi ? "Chờ đổi mật khẩu" : u.co_mat_khau ? "Đang dùng" : "Chỉ email"), when(u.luc), u.vao ? dayOf(u.vao) : "", u.id === me.id ? "Tài khoản của anh/chị" : el("div", { className: "row" },
         u.khoa ? el("button", { type: "button", className: "quiet", onclick: (e) => act("", { khoa: false }, "Đang mở khóa…")(e.target) }, "Mở khóa") : sure("Khóa", act("", { khoa: true }, "Đang khóa…")),
         sure("Đặt lại mật khẩu", act("/reset", {}, "Đang đặt lại…")),
         u.quyen === "Quản trị" ? sure("Bỏ quyền quản trị", act("", { quyen: "Người dùng" }, "Đang đổi quyền…")) : sure("Cho làm quản trị", act("", { quyen: "Quản trị" }, "Đang đổi quyền…")))];
@@ -129,9 +144,27 @@ function openUsers() {
     form.reset(); await refresh(); }); } }, el("div", { className: "row" }, field("Tên đăng nhập, không dấu", name), field("Họ tên", full), field("Quyền", role)), el("p", {}), el("button", {}, "Tạo tài khoản"));
   $("usersview").replaceChildren(
     el("p", {}, "Người dùng tạo và nạp Excel được hồ sơ của mình, chỉ thấy hồ sơ của mình và hồ sơ mẫu. Bỏ dấu ở cột Tạo hồ sơ thì người đó chỉ còn xem và tính. Quản trị thấy và làm được mọi việc. Người không có tài khoản chỉ xem và tính hồ sơ mẫu."),
-    once, box, el("h3", {}, "Tạo tài khoản"), form,
+    once, count, el("h3", {}, "Danh sách tài khoản"), box, el("h3", {}, "Cấp tài khoản có mật khẩu"), form,
     el("h3", {}, "AI Agent"), el("p", {}, "Khi bật, người có tài khoản thấy thẻ AI Agent trong hồ sơ và tự dùng API key của mình. Khách không thấy thẻ này. App không giữ key của ai."), aiSwitch());
   busy(null, "Đang tải…", refresh);
+}
+const dayOf = (x) => x.split("-").reverse().join("/"), WAYS = { email: "Email và mã 6 số, không cần mật khẩu", mat_khau: "Tự tạo bằng email, phải đặt mật khẩu", cap: "Chỉ tài khoản do quản trị cấp" };
+const over = (n) => `Đã vượt mức trung bình ${n.nguong_ngay} người mỗi ngày hoặc ${n.nguong_thang} người trong 30 ngày.`;
+// Số người dùng và cách vào app
+function usageView(n) {
+  const way = el("select", { id: "way" }, ...Object.entries(WAYS).map(([k, t]) => el("option", { value: k }, t)));
+  way.value = n.che_do;
+  const apply = el("button", { type: "button", className: "quiet", onclick: () => busy(apply, "Đang lưu…", async () => { entry = (await post("/signin-mode", { che_do: way.value })).che_do; openUsers(); }) }, "Áp dụng");
+  const ways = { email: "App gửi mã 6 số vào email, đúng mã thì vào được và có quyền người dùng.", mat_khau: "Người chỉ có email phải đặt mật khẩu ngay ở lần dùng tới. Hồ sơ của họ giữ nguyên.", cap: "Người mới không tự tạo tài khoản được. Người chỉ có email phải nhờ quản trị đặt lại mật khẩu." };
+  const what = el("p", { className: "soft" }, ways[n.che_do]);
+  way.onchange = () => { what.textContent = ways[way.value]; };
+  return [el("h3", {}, "Số người dùng"),
+    ...(n.vuot ? [el("div", { className: "alert" }, over(n) + (n.che_do === "email" ? " Anh/chị có thể chuyển sang cần mật khẩu ở mục dưới." : ""))] : []),
+    el("p", {}, `30 ngày gần nhất: ${n.nguoi_30} người khác nhau, trung bình ${fmt(n.tb_ngay)} người mỗi ngày. Bắt đầu đếm từ ${dayOf(n.tu_ngay)}, không tính quản trị và khách.${n.so_ngay < 7 ? " Cần đủ 7 ngày mới so số trung bình với ngưỡng." : ""}`),
+    table(["Tháng", "Số người dùng", "Trung bình mỗi ngày", "Tài khoản mới"], n.thang.map((x) => [x.thang, x.nguoi, x.tb_ngay, x.moi])),
+    el("details", {}, el("summary", {}, "Từng ngày, 14 ngày gần nhất"), table(["Ngày", "Số người dùng"], n.ngay.map((x) => [dayOf(x.ngay), x.nguoi]))),
+    el("h3", {}, "Cách vào app"), el("div", { className: "row" }, el("div", { className: "grow" }, el("label", { htmlFor: "way" }, "Người dùng vào app bằng"), way), apply), what,
+    el("p", { className: "soft" }, "Tài khoản đã có mật khẩu, trong đó có mọi quản trị, luôn phải nhập mật khẩu.")];
 }
 // Công tắc chung của AI Agent
 function aiSwitch() {
@@ -158,8 +191,10 @@ async function home() {
   if (!FIELDS) { const f = await json("/fields"); FIELDS = f.so_lieu; PAGES = f.trang; }
   const rows = await json("/projects"), admin = isAdmin();
   $("fresh").hidden = !mayCreate(); $("listname").textContent = me ? "Hồ sơ" : "Hồ sơ mẫu";
-  $("hint").hidden = mayCreate(); $("hint").textContent = backup ? "Máy dự phòng không nhận hồ sơ mới." : me ? "Tài khoản này xem và tính được, chưa được cấp quyền tạo hồ sơ. Liên hệ người quản trị nếu cần." : "Anh/chị đang xem không đăng nhập: mở, tính và tải kết quả hồ sơ mẫu được. Đăng nhập để tạo hồ sơ của mình và nạp file Excel.";
+  $("hint").hidden = mayCreate(); $("hint").textContent = backup ? "Máy dự phòng không nhận hồ sơ mới." : me ? "Tài khoản này xem và tính được, chưa được cấp quyền tạo hồ sơ. Liên hệ người quản trị nếu cần." : "Anh/chị đang xem không đăng nhập: mở, tính và tải kết quả hồ sơ mẫu được. Đăng nhập" + (entry === "email" ? " bằng email, không cần mật khẩu, " : " ") + "để tạo hồ sơ của mình và nạp file Excel.";
   show("home");
+  $("busyhint").hidden = !(admin && needToken && !backup && entry !== "cap" && !mailing); $("busyhint").textContent = "App chưa có tài khoản gửi thư nên người dùng chưa đăng nhập bằng email được. Chạy cai-gui-thu.sh trên máy chủ.";
+  if (admin && needToken && !backup && entry === "email" && mailing) json("/usage").then((n) => { $("busyhint").hidden = !n.vuot; $("busyhint").textContent = over(n) + " Mở Quản lý tài khoản để chuyển sang cần mật khẩu."; }).catch(() => {});
   $("list").replaceChildren(rows.length ? table(["Tên", "Phiên bản", ...(admin && needToken ? ["Người tạo"] : []), "Ngày tạo", ""], rows.map((p) => [me && p.mau ? el("span", {}, p.ten, " ", el("span", { className: "badge" }, "Hồ sơ mẫu")) : p.ten, p.phien_ban, ...(admin && needToken ? [p.nguoi_tao || "Quản trị"] : []), new Date(p.luc).toLocaleString("vi-VN"),
     el("div", { className: "row" }, el("button", { className: "quiet", onclick: (e) => busy(e.target, "Đang mở…", () => load(p.id)) }, "Mở"),
       ...(admin && needToken && !backup ? [el("button", { className: "quiet", onclick: (e) => busy(e.target, "Đang lưu…", async () => { await post(`/projects/${p.id}/sample`, { mau: !p.mau }); await home(); }) }, p.mau ? "Bỏ hồ sơ mẫu" : "Đặt làm hồ sơ mẫu")] : []), ...(p.xoa ? [remover(p)] : []))]))
@@ -806,15 +841,23 @@ function upload(input, path) {
 }
 upload($("file"), () => "/projects");
 upload($("refile"), () => `/projects/${project.id}/upload`);
-$("login").onsubmit = (e) => { e.preventDefault(); busy(e.submitter, "Đang đăng nhập…", async () => { const t = await post("/login", { ten: $("user").value, mat_khau: $("pass").value }); $("login").reset(); await enter(t); }); };
+$("login").onsubmit = (e) => { e.preventDefault(); busy($("enter"), step || !$("user").value.includes("@") ? "Đang đăng nhập…" : "Đang kiểm tra email…", async () => {
+  const name = $("user").value.trim();
+  if (step !== "mat_khau" && !name.includes("@")) { ask("mat_khau"); return $("pass").focus(); }     // tên đăng nhập do quản trị cấp
+  const t = await (step === "mat_khau" ? post("/login", { ten: name, mat_khau: $("pass").value }) : post("/email", { email: name, ...(step === "ma" ? { ma: $("code").value, nho: $("keep").checked } : {}) }));
+  if (t.can) { say(""); ask(t.can, t.moi); return $(t.can === "mat_khau" ? "pass" : "code").focus(); }
+  const keep = step === "ma" && $("keep").checked;
+  $("login").reset(); await enter(t, keep); }); };
+$("resend").onclick = () => busy($("resend"), "Đang gửi mã…", async () => { const t = await post("/email", { email: $("user").value.trim() }); say(""); ask(t.can, t.moi); });
+$("user").oninput = () => { if (step) ask(""); };
 $("setup").onsubmit = (e) => { e.preventDefault(); busy(e.submitter, "Đang tạo tài khoản…", async () => {
   const body = { ma: $("scode").value, ten: $("sname").value, mat_khau: same("spass", "spass2") };
   let t;
   try { t = await post("/setup", body); } catch (e) { await hello(); if (!needAdmin) { signOut(); show("login"); } throw e; }
   needAdmin = false; $("setup").reset(); await enter(t); say("Đã tạo tài khoản quản trị."); }); };
-$("password").onsubmit = (e) => { e.preventDefault(); busy(e.submitter, "Đang đổi mật khẩu…", async () => {
+$("password").onsubmit = (e) => { e.preventDefault(); busy(e.submitter, "Đang lưu mật khẩu…", async () => {
   const t = await post("/me/password", { cu: $("pold").value, moi: same("pnew", "pnew2") });
-  $("password").reset(); await enter(t); say("Đã đổi mật khẩu. Các phiên đăng nhập khác của tài khoản này đã hết hiệu lực."); }); };
+  $("password").reset(); await enter(t); say("Đã lưu mật khẩu. Các phiên đăng nhập khác của tài khoản này đã hết hiệu lực."); }); };
 $("logout").onclick = $("guest").onclick = () => { signOut(); busy(null, "Đang tải…", home); };
 $("signin").onclick = () => { say(""); show("login"); $("user").focus(); };
 $("mypass").onclick = () => { say(""); askPassword(`Tài khoản: ${me.ten}.`); };

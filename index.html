@@ -19,10 +19,15 @@
 <main>
   <form id="login" class="card narrow" hidden>
     <h2>Đăng nhập</h2>
-    <div><label for="user">Tên đăng nhập</label><input id="user" autocomplete="username" autocapitalize="none" spellcheck="false" required></div>
-    <div><label for="pass">Mật khẩu</label><input id="pass" type="password" autocomplete="current-password" required></div>
-    <div class="row"><button>Đăng nhập</button><button id="guest" type="button" class="quiet">Xem hồ sơ mẫu, không đăng nhập</button></div>
-    <p class="soft">Chưa có tài khoản hoặc quên mật khẩu thì liên hệ người quản trị.</p>
+    <div><label for="user">Email</label><input id="user" autocomplete="username" autocapitalize="none" spellcheck="false" required></div>
+    <div id="passbox" hidden><label for="pass">Mật khẩu</label><input id="pass" type="password" autocomplete="current-password"></div>
+    <div id="codebox" hidden>
+      <p id="codehint" class="alert note" role="status"></p>
+      <label for="code">Mã 6 số trong email</label><input id="code" inputmode="numeric" autocomplete="one-time-code" maxlength="10">
+      <p><label class="row check"><input id="keep" type="checkbox"> Ghi nhớ trên máy này 30 ngày. Không chọn khi dùng máy chung.</label></p>
+    </div>
+    <div class="row"><button id="enter">Tiếp tục</button><button id="resend" type="button" class="quiet" hidden>Gửi lại mã</button><button id="guest" type="button" class="quiet">Xem hồ sơ mẫu, không đăng nhập</button></div>
+    <p id="loginhint" class="soft"></p>
   </form>
   <form id="setup" class="card narrow" hidden>
     <h2>Tạo tài khoản quản trị đầu tiên</h2>
@@ -34,19 +39,20 @@
     <button>Tạo tài khoản</button>
   </form>
   <form id="password" class="card narrow" hidden>
-    <h2>Đổi mật khẩu</h2>
+    <h2 id="ptitle">Đổi mật khẩu</h2>
     <p id="pwhy"></p>
     <input id="pname" autocomplete="username" hidden>
-    <div><label for="pold">Mật khẩu hiện tại</label><input id="pold" type="password" autocomplete="current-password" required></div>
+    <div id="oldbox"><label for="pold">Mật khẩu hiện tại</label><input id="pold" type="password" autocomplete="current-password" required></div>
     <div><label for="pnew">Mật khẩu mới, ít nhất 10 ký tự</label><input id="pnew" type="password" autocomplete="new-password" minlength="10" required></div>
     <div><label for="pnew2">Nhập lại mật khẩu mới</label><input id="pnew2" type="password" autocomplete="new-password" required></div>
-    <div class="row"><button>Đổi mật khẩu</button><button id="pback" type="button" class="quiet">Quay lại</button></div>
+    <div class="row"><button id="psave">Đổi mật khẩu</button><button id="pback" type="button" class="quiet">Quay lại</button></div>
   </form>
   <section id="users" hidden>
     <div class="row head"><button id="usersback" class="quiet">Danh sách</button><h2 class="grow">Quản lý tài khoản</h2></div>
     <div id="usersview" class="card"></div>
   </section>
   <section id="home" hidden>
+    <p id="busyhint" class="alert" hidden></p>
     <div id="fresh" class="card">
       <h2>Hồ sơ mới</h2>
       <p>Tải file mẫu, điền số liệu ở các ô vàng rồi nạp lại. File mẫu đang điền sẵn một bến minh họa với số liệu giả định. Hồ sơ anh/chị tạo chỉ anh/chị và người quản trị thấy.</p>
